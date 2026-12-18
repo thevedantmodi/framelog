@@ -92,6 +92,41 @@ one). Its scenarios also run as `go test ./sim` in CI. When you change card,
 backup or verification behaviour, add or update a scenario in
 `core/sim/scenarios.go` — it is the closest thing to inserting a real card.
 
+## Releasing a new version (bump → GitHub Release → Homebrew)
+
+Bumping the version **is** a public release. Full details:
+`docs/RELEASE_RUNBOOK.md`.
+
+```bash
+git checkout main && git pull        # merge feature PRs first
+make test                            # Go + Swift (Makefile hides Swift
+                                     # failures — check the output, or run
+                                     # xcodebuild test directly)
+make bump                            # prompts for the new version
+```
+
+`make bump` writes `VERSION`, commits `Bump version to X` (the one commit
+message exempt from Conventional Commits), tags `vX`, then pushes `main`
+and the tag. The tag push runs `.github/workflows/release.yml`: builds
+`framelogd` + `Framelog.app` stamped with `VERSION`, makes the DMG, opens
+the GitHub Release, and rewrites `version`/`sha256` in the
+`thevedantmodi/homebrew-framelog` tap (needs the `TAP_TOKEN` secret).
+
+- **Run it from `main` only.** It commits and tags the *current* branch but
+  pushes local `main` — from a feature branch the release is built from
+  unmerged code that `origin/main` never gets.
+- **Never run it without an explicit go-ahead** — a pushed tag is public
+  and hard to undo.
+- Versioning: patch = fix, minor = new feature, major = breaking protocol
+  or schema change.
+- Any cask change other than version/sha256 (dependency, `zap` path) must be
+  made by hand in both the tap and `homebrew/framelog.rb`.
+
+Check it landed: the tap has a `framelog X` commit, then on a machine with
+it installed: quit Framelog, `brew update && brew upgrade --cask
+--no-quarantine framelog`, reopen. The new app sees `daemon_version` ≠ its
+bundle version and reinstalls the core itself.
+
 ## Key design decisions (don't re-litigate without reading the rationale)
 
 **`status` handler must never share a lock with `ingest_now`/`outgest_now`.**
