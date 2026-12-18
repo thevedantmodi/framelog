@@ -269,6 +269,13 @@ final class FramelogStatus: ObservableObject {
     // All nil until a daemon that reports them answers a status poll.
     @Published private(set) var activityLine: String?
     @Published private(set) var activityFile: String?
+    // Run-level progress (RunProgress.swift): bar + percent, elapsed / ETA,
+    // pipeline checklist, and the short "Done" banner after a run.
+    @Published private(set) var progressLine: String?
+    @Published private(set) var timingLine: String?
+    @Published private(set) var pipelineLine: String?
+    @Published private(set) var finishedLine: String?
+    @Published private(set) var menuBarBadge: MenuBarBadge = .none
     @Published private(set) var lastCard: CardInfo?
     @Published private(set) var backupProblem: String?
     @Published private(set) var backupPending = false
@@ -295,6 +302,7 @@ final class FramelogStatus: ObservableObject {
     private var lastSeenCardID: Int?
     private var lastSeenBackupRunAt: String?
     private var lastSeenPreviewKey: String?
+    private var runTracker = RunTracker()
 
     // Version stamped into the app bundle at build time — same source as framelogd's
     // -ldflags Version. Used to detect when an upgrade replaced the bundle but the
@@ -387,7 +395,14 @@ final class FramelogStatus: ObservableObject {
         // One status round-trip supplies paused state, backup state,
         // capability flags, and the daemon version. Unreachable core → keep
         // the previous displayed values.
-        guard coreReachable, let status = fetchStatus(socketPath: FramelogPaths.socket.path) else {
+        var polled = coreReachable ? fetchStatus(socketPath: FramelogPaths.socket.path) : nil
+        #if DEBUG
+            if isDemoMode { polled = demoStatus() }
+        #endif
+        guard let status = polled else {
+            // Don't leave a frozen progress bar behind, and don't claim "Done".
+            runTracker.abandon()
+            updateRunDisplay(activity: nil, backupConfigured: false, card: lastCard)
             scheduleTimer(busy: false)
             return
         }
@@ -429,20 +444,51 @@ final class FramelogStatus: ObservableObject {
         }
     }
 
+    // MARK: Run progress
+
+    private func updateRunDisplay(activity: ActivityInfo?, backupConfigured: Bool, card: CardInfo?) {
+        let now = Date()
+        // While winding down between phases, keep the last busy snapshot on
+        // screen instead of flickering to idle for one poll.
+        let shown: ActivityInfo? =
+            (activity?.isBusy ?? false) ? activity : runTracker.run?.lastBusy
+        activityLine = shown.flatMap(activityDisplayLine)
+        activityFile = shown?.currentFile
+
+        if let a = shown, let run = runTracker.run {
+            let phases = pipelinePhases(run, backupConfigured: backupConfigured)
+            let step = phaseFraction(a)
+            progressLine = step.map { progressBarText($0) }
+            timingLine = menubar.timingLine(
+                elapsed: now.timeIntervalSince(run.startedAt), eta: phaseETA(a, now: now))
+            pipelineLine = menubar.pipelineLine(phases: phases, current: a.phase)
+            finishedLine = nil
+            menuBarBadge = .progress(
+                overallFraction(phases: phases, current: a.phase, phase: step))
+            return
+        }
+
+        progressLine = nil
+        timingLine = nil
+        pipelineLine = nil
+        if let f = runTracker.banner(now: now) {
+            finishedLine = finishedBannerLine(f, lastCard: card)
+            menuBarBadge = finishedNeedsAttention(f, lastCard: card) ? .attention : .done
+        } else {
+            finishedLine = nil
+            menuBarBadge = .none
+        }
+    }
+
     // MARK: Card + backup reporting
 
     private func applyReports(
         activity: ActivityInfo?, backup: BackupInfo?, backupConfigured: Bool, card: CardInfo?,
         preview: PreviewInfo?
     ) {
-        if let activity {
-            activityLine = activityDisplayLine(activity)
-            activityFile = activity.isBusy ? activity.currentFile : nil
-        } else {
-            activityLine = nil
-            activityFile = nil
-        }
-        scheduleTimer(busy: activity?.isBusy ?? false)
+        runTracker.observe(activity, cardID: card?.id, now: Date())
+        updateRunDisplay(activity: activity, backupConfigured: backupConfigured, card: card)
+        scheduleTimer(busy: (activity?.isBusy ?? false) || runTracker.isWindingDown)
 
         backupProblem = backup.flatMap { backupProblemLine($0, configured: backupConfigured) }
         backupPending = backupConfigured && (backup?.pending ?? false)
@@ -590,6 +636,9 @@ final class FramelogStatus: ObservableObject {
     }
 
     private func postNotification(title: String, body: String) {
+        #if DEBUG
+            if isDemoMode { return }  // demo cards are fake — don't notify
+        #endif
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body

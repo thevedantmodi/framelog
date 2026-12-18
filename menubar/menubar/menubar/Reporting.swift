@@ -14,6 +14,7 @@ struct ActivityInfo: Equatable {
     var done: Int
     var total: Int  // 0 = unknown
     var currentFile: String?
+    var startedAt: String? = nil  // RFC 3339; when the current phase began
 
     var isBusy: Bool { phase != "idle" }
 }
@@ -26,7 +27,8 @@ extension ActivityInfo {
             volume: nonEmpty(json["volume"] as? String),
             done: json["done"] as? Int ?? 0,
             total: json["total"] as? Int ?? 0,
-            currentFile: nonEmpty(json["current_file"] as? String))
+            currentFile: nonEmpty(json["current_file"] as? String),
+            startedAt: nonEmpty(json["started_at"] as? String))
     }
 }
 
