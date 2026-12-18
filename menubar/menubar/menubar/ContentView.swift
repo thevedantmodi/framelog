@@ -17,11 +17,31 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
         }
 
-        // Live progress while copying / importing / backing up / verifying.
+        // Short "Done" banner for a minute after a run finishes.
+        if let finished = status.finishedLine {
+            Text(finished)
+        }
+
+        // Live progress while copying / importing / backing up / verifying:
+        // step + count, bar, current file, elapsed / ETA, pipeline checklist.
         if let line = status.activityLine {
             Text(line)
+            if let bar = status.progressLine {
+                Text(bar)
+                    .monospacedDigit()
+            }
             if let file = status.activityFile {
                 Text(file)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if let timing = status.timingLine {
+                Text(timing)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if let steps = status.pipelineLine {
+                Text(steps)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

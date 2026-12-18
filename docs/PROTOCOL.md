@@ -300,9 +300,11 @@ values present on the app's first poll seed the comparison and never notify):
 **Do not change the 15-second idle poll interval** without also updating this document and
 verifying the UNUserNotificationCenter throttling does not suppress rapid successive
 notifications. While `activity.phase != "idle"` the frontend polls every **2 seconds**
-so progress in the open menu moves; it drops back to 15 s as soon as the core reports
-idle (or stops answering). Notifications are transition-only, so the fast cadence
-cannot multiply them.
+so progress in the open menu and the menu bar progress bar moves. Because each phase
+goes idle before the next one starts, the frontend treats a run as finished only after
+the core has reported idle for ~4 s (two fast polls), and keeps the 2 s cadence until
+then; after that it drops back to 15 s (immediately if the core stops answering).
+Notifications are transition-only, so the fast cadence cannot multiply them.
 
 ## 6. XMP / git behaviour
 
