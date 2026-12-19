@@ -35,12 +35,12 @@ struct ContentView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            if let timing = status.timingLine {
+            if let timing = status.runTimingLine {
                 Text(timing)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            if let steps = status.pipelineLine {
+            if let steps = status.runStepsLine {
                 Text(steps)
                     .font(.footnote)
                     .foregroundStyle(.secondary)

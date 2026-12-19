@@ -30,6 +30,11 @@ build-swift:
 
 # Copy framelogd into the app bundle so "Install Core" can find it.
 bundle: build
+	@# build-swift pipes xcodebuild through grep, which hides a failed
+	@# Swift build — refuse to bundle an app with no executable (0.18.0
+	@# shipped a DMG that held only framelogd this way).
+	@test -x $(APP)/Contents/MacOS/Framelog || \
+		{ echo "error: Swift build failed: $(APP)/Contents/MacOS/Framelog is missing"; exit 1; }
 	cp core/framelogd $(APP)/Contents/MacOS/framelogd
 
 # Wrap the bundled app in a DMG for distribution.
