@@ -509,7 +509,7 @@ func (r *simReports) Backup() (ipc.BackupSummary, error) {
 		return sum, err
 	}
 	sum.LastOutcome, sum.LastError, sum.LastRunAt = last.Outcome, last.Error, last.FinishedAt
-	sum.FilesCopied, sum.FilesFailed = last.FilesCopied, last.FilesFailed
+	sum.FilesCopied, sum.FilesFailed, sum.FilesKept = last.FilesCopied, last.FilesFailed, last.FilesKept
 	sum.LastSuccessAt, err = db.LastSuccessfulBackupAt(r.s.conn)
 	return sum, err
 }
@@ -550,3 +550,23 @@ func (s *sim) duplicatesParked() int {
 }
 
 func problemsText(r db.CardReport) string { return strings.Join(r.Problems, " | ") }
+
+// lastReadSummary returns the most recent verification read line from
+// framelog.log ("read X of Y — N files unchanged …" / "full check: read X"),
+// written just before the report is delivered.
+func (s *sim) lastReadSummary() string {
+	body, err := os.ReadFile(filepath.Join(s.photos, "framelog.log"))
+	if err != nil {
+		return ""
+	}
+	last := ""
+	for _, line := range strings.Split(string(body), "\n") {
+		if i := strings.Index(line, "] "); i >= 0 {
+			msg := strings.TrimSpace(line[i+2:])
+			if strings.HasPrefix(msg, "read ") || strings.HasPrefix(msg, "full check: read ") {
+				last = msg
+			}
+		}
+	}
+	return last
+}

@@ -339,6 +339,7 @@ func (r *reportProvider) Backup() (ipc.BackupSummary, error) {
 		sum.LastRunAt = last.FinishedAt
 		sum.FilesCopied = last.FilesCopied
 		sum.FilesFailed = last.FilesFailed
+		sum.FilesKept = last.FilesKept
 	}
 	sum.LastSuccessAt, err = db.LastSuccessfulBackupAt(r.dbConn)
 	return sum, err

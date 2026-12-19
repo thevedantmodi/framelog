@@ -94,6 +94,10 @@ func SyncDetailed(rclonePath, originalsPath, backupPath string, onCopy func(file
 	if !IsDriveMounted(backupPath) {
 		return nil, nil
 	}
-	res, err := rclonerun.Run(rclonePath, []string{"copy", originalsPath, DestDir(backupPath)}, onCopy)
+	// --immutable: a file already on the backup is never overwritten. If an
+	// app rewrote a library file after it was backed up (e.g. saving
+	// metadata into a JPG), the backup keeps the camera original and rclone
+	// reports the file instead (rclonerun.Result.KeptObjects).
+	res, err := rclonerun.Run(rclonePath, []string{"copy", originalsPath, DestDir(backupPath), "--immutable"}, onCopy)
 	return &res, err
 }

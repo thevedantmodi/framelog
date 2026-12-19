@@ -40,6 +40,9 @@ struct BackupInfo: Equatable {
     var lastRunAt: String
     var lastSuccessAt: String
     var filesFailed: Int
+    // Library files changed by another app after they were backed up; the
+    // backup kept the earlier (camera) version. Not a failure.
+    var filesKept: Int = 0
 }
 
 extension BackupInfo {
@@ -51,7 +54,8 @@ extension BackupInfo {
             lastError: json["last_error"] as? String ?? "",
             lastRunAt: json["last_run_at"] as? String ?? "",
             lastSuccessAt: json["last_success_at"] as? String ?? "",
-            filesFailed: json["files_failed"] as? Int ?? 0)
+            filesFailed: json["files_failed"] as? Int ?? 0,
+            filesKept: json["files_kept"] as? Int ?? 0)
     }
 }
 
@@ -273,6 +277,9 @@ func backupProblemLine(_ b: BackupInfo, configured: Bool) -> String? {
         return "⚠ Backup failed: \(detail)"
     case "drive_missing" where b.pending:
         return "⚠ Backup waiting — drive wasn't connected"
+    case "ok" where b.filesKept > 0:
+        return "⚠ \(plural(b.filesKept, "library file was", "library files were")) changed by another app"
+            + " — the backup kept the \(b.filesKept == 1 ? "original" : "originals")"
     default:
         return b.pending ? "⚠ Backup pending — not all photos are on the drive yet" : nil
     }

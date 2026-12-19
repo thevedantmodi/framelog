@@ -435,7 +435,7 @@ func (w *Watcher) processCard(name, volPath string) {
 			copiedSet[f.RelPath] = true
 		}
 	}
-	rep, err := w.check(name, volPath, uuid, sessionStart, copyProblems, copiedSet)
+	rep, err := w.check(name, volPath, uuid, sessionStart, copyProblems, copiedSet, false)
 	if err != nil {
 		w.Logger.Log(logging.PrefixCore, fmt.Sprintf("card verification error: %v", err))
 		return
@@ -449,7 +449,7 @@ func (w *Watcher) processCard(name, volPath string) {
 				copiedSet[f.RelPath] = true
 			}
 			w.runIngestWaiting()
-			if rep, err = w.check(name, volPath, uuid, sessionStart, copyProblems, copiedSet); err != nil {
+			if rep, err = w.check(name, volPath, uuid, sessionStart, copyProblems, copiedSet, false); err != nil {
 				w.Logger.Log(logging.PrefixCore, fmt.Sprintf("card verification error: %v", err))
 				return
 			}
@@ -663,7 +663,11 @@ func (w *Watcher) runIngestWaiting() {
 
 // check runs cardverify against the card and returns the unsaved report.
 // Caller holds cardMu.
-func (w *Watcher) check(name, volPath, uuid string, sessionStart time.Time, extra []string, copied map[string]bool) (*cardverify.Report, error) {
+//
+// full re-reads every file (the manual Verify Card); otherwise files the last
+// check of this card already verified are confirmed by size and quick
+// fingerprint instead of being re-read (PROTOCOL.md §10).
+func (w *Watcher) check(name, volPath, uuid string, sessionStart time.Time, extra []string, copied map[string]bool, full bool) (*cardverify.Report, error) {
 	backupPath := ""
 	if w.BackupPath != nil {
 		backupPath = w.BackupPath()
@@ -684,6 +688,7 @@ func (w *Watcher) check(name, volPath, uuid string, sessionStart time.Time, extr
 		SessionStart:      sessionStart,
 		ExtraProblems:     extra,
 		CopiedThisSession: copied,
+		Full:              full,
 		Progress: func(done, total int, file string) {
 			w.Activity.SetTotal(total)
 			w.Activity.Step(done, file)
@@ -706,6 +711,7 @@ func (w *Watcher) save(rep *cardverify.Report) (db.CardReport, error) {
 		"card %s: %s — %d/%d files verified (%s), backup %s",
 		rep.VolumeName, verdict, sum.FilesVerified, sum.FilesTotal,
 		cardverify.HumanBytes(sum.BytesTotal), sum.BackupState))
+	w.Logger.Log(logging.PrefixCore, "  "+rep.ReadSummary())
 	for _, p := range sum.Problems {
 		w.Logger.Log(logging.PrefixCore, "  problem: "+p)
 	}
@@ -740,7 +746,7 @@ func (w *Watcher) VerifyMounted() (db.CardReport, error) {
 		return db.CardReport{}, ErrNoCard
 	}
 	name := filepath.Base(volPath)
-	rep, err := w.check(name, volPath, VolumeUUID(w.DiskutilPath, volPath), time.Time{}, nil, nil)
+	rep, err := w.check(name, volPath, VolumeUUID(w.DiskutilPath, volPath), time.Time{}, nil, nil, true)
 	if err != nil {
 		return db.CardReport{}, err
 	}

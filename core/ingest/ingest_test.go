@@ -1162,3 +1162,52 @@ func TestRunIngest_ReportsActivity(t *testing.T) {
 		t.Errorf("phase after run = %q, want idle", ph)
 	}
 }
+
+// fakeImmutableRclone reports one library file the backup refused to
+// overwrite (--immutable) and copies nothing else, exiting 6 like rclone.
+func fakeImmutableRclone(t *testing.T, binDir, argsFile string) string {
+	t.Helper()
+	script := filepath.Join(binDir, "rclone")
+	body := "#!/bin/sh\necho \"$@\" > " + argsFile + "\ncat >&2 <<'EOF2'\n" +
+		`{"level":"error","msg":"Source and destination exist but do not match: immutable file modified","object":"2026/09/05/edited.jpg"}` + "\n" +
+		`{"level":"error","msg":"Can't retry any of the errors - not attempting retries"}` + "\nEOF2\nexit 6\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return script
+}
+
+func TestRunBackup_EditedLibraryFileIsKeptNotFailed(t *testing.T) {
+	p, _, logPath := newPipeline(t, fakeExiftoolScript(testModel, testDate, testLat, testLon))
+	argsFile := filepath.Join(t.TempDir(), "args")
+	p.RclonePath = fakeImmutableRclone(t, t.TempDir(), argsFile)
+	p.BackupPath = t.TempDir()
+
+	run, err := p.RunBackup()
+	if err != nil {
+		t.Fatalf("RunBackup: %v", err)
+	}
+	if run.Outcome != db.BackupOK || run.FilesKept != 1 || run.FilesFailed != 0 || run.Error != "" {
+		t.Fatalf("run = %+v, want ok with 1 kept", run)
+	}
+	args, _ := os.ReadFile(argsFile)
+	if !strings.Contains(string(args), "--immutable") {
+		t.Errorf("rclone args %q missing --immutable", args)
+	}
+	last, err := db.LastBackupRun(p.DB)
+	if err != nil || last == nil || last.FilesKept != 1 || last.Outcome != db.BackupOK {
+		t.Fatalf("LastBackupRun = %+v, %v", last, err)
+	}
+	if p.BackupPending() {
+		t.Error("a backup that kept originals must not stay pending (no retry loop)")
+	}
+	joined := strings.Join(readLines(t, logPath), "\n")
+	for _, want := range []string{"backup kept the originals", "changed in library: 2026/09/05/edited.jpg"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("log missing %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "FAILED") {
+		t.Errorf("kept originals logged as a failure:\n%s", joined)
+	}
+}

@@ -32,6 +32,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/thevedantmodi/framelog/core/backup"
@@ -103,6 +104,10 @@ type FileResult struct {
 	New         bool
 	CaptureDate string
 	CameraModel string
+	// Reused is true when the card file was not re-read: the last check of
+	// this card verified it and its size and quick fingerprint still match
+	// (see Options.Full).
+	Reused bool
 }
 
 // Report is the outcome of one Verify call.
@@ -124,6 +129,17 @@ type Report struct {
 	Problems []string
 	// Notes are informational lines that do not affect the verdict.
 	Notes []string
+
+	// Full is true when every file was re-read (Options.Full).
+	Full bool
+	// FilesReused counts card files confirmed from the last check of this
+	// card instead of being re-read (always 0 when Full).
+	FilesReused int
+	// BytesRead is how much file data was fully read and hashed — card,
+	// library and backup together. BytesFull is what a full check of the
+	// same files would have read; the difference is the time saved.
+	BytesRead int64
+	BytesFull int64
 }
 
 // Options configures Verify.
@@ -152,6 +168,14 @@ type Options struct {
 	// Progress, if set, is called after each media file is checked. Calls
 	// are serialised; the callback need not be goroutine-safe.
 	Progress func(done, total int, file string)
+	// Full re-reads and re-hashes every file on the card and its library
+	// and backup copies. When false, a card file is trusted without being
+	// re-read if the last check of this card (same VolumeUUID) verified
+	// it, and its size and quick fingerprint (first/last 64 KiB) still
+	// match the library row; its library and backup copies are then
+	// checked by size only, unless they were not proven at that path last
+	// time. New or changed files always get the full check. PROTOCOL.md §10.
+	Full bool
 	// Workers bounds concurrent library/backup re-hashing. Card reads are
 	// always sequential (an SD card is slowest under parallel random reads);
 	// destination checks overlap with them. Default 2.
@@ -244,6 +268,16 @@ func Verify(opts Options) (*Report, error) {
 		StartedAt:  start,
 	}
 
+	rep.Full = opts.Full
+	var prior map[string]db.CardReportFile
+	if !opts.Full {
+		if prior, err = db.LastVerifiedFiles(opts.DB, opts.VolumeUUID); err != nil {
+			return nil, fmt.Errorf("cardverify: previous check: %w", err)
+		}
+	}
+	var bytesRead atomic.Int64
+	countRead := func(n int64) { bytesRead.Add(n) }
+
 	// Backup reachability is decided once, up front. A drive that vanishes
 	// mid-check shows up per file as backup_missing.
 	backupRoot := ""
@@ -284,6 +318,7 @@ func Verify(opts Options) (*Report, error) {
 	type job struct {
 		i     int
 		entry db.LibraryEntry
+		prior *db.CardReportFile // set when the card side was reused
 	}
 	jobs := make(chan job)
 	var wg sync.WaitGroup
@@ -305,7 +340,7 @@ func Verify(opts Options) (*Report, error) {
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
-				checkDestinations(&results[j.i], j.entry, opts.OriginalsPath, backupRoot, rep.BackupState)
+				checkDestinations(&results[j.i], j.entry, j.prior, opts.OriginalsPath, backupRoot, rep.BackupState, countRead)
 				report(filepath.Base(results[j.i].RelPath))
 			}
 		}()
@@ -315,18 +350,30 @@ func Verify(opts Options) (*Report, error) {
 	for i, f := range media {
 		r := &results[i]
 		r.CardFile = f
-		h, err := hasher.HashFile(f.AbsPath)
-		if err != nil {
-			r.State = StateCardUnreadable
-			r.Detail = err.Error()
-			report(filepath.Base(f.RelPath))
-			continue
-		}
-		r.Hash = h
-		entry, ok, err := db.LibraryEntryByHash(opts.DB, h)
+		rep.BytesFull += f.Size // the card read
+		entry, reusedFrom, err := reuseCardSide(opts.DB, prior, f)
 		if err != nil {
 			dbErr = err
 			break
+		}
+		var ok bool
+		if reusedFrom != nil {
+			r.Hash, r.Reused, ok = reusedFrom.Hash, true, true
+			rep.FilesReused++
+		} else {
+			h, err := hasher.HashFile(f.AbsPath)
+			if err != nil {
+				r.State = StateCardUnreadable
+				r.Detail = err.Error()
+				report(filepath.Base(f.RelPath))
+				continue
+			}
+			countRead(f.Size)
+			r.Hash = h
+			if entry, ok, err = db.LibraryEntryByHash(opts.DB, h); err != nil {
+				dbErr = err
+				break
+			}
 		}
 		if !ok {
 			r.State = StateNotInLibrary
@@ -344,7 +391,11 @@ func Verify(opts Options) (*Report, error) {
 			// second still counts as new.
 			r.New = !ts.Before(sessionStart.Truncate(time.Second))
 		}
-		jobs <- job{i: i, entry: entry}
+		rep.BytesFull += f.Size // library copy
+		if backupRoot != "" {
+			rep.BytesFull += f.Size // backup copy
+		}
+		jobs <- job{i: i, entry: entry, prior: reusedFrom}
 	}
 	close(jobs)
 	wg.Wait()
@@ -352,6 +403,7 @@ func Verify(opts Options) (*Report, error) {
 		return nil, fmt.Errorf("cardverify: catalog lookup: %w", dbErr)
 	}
 
+	rep.BytesRead = bytesRead.Load()
 	rep.Files = append(results, rep.Files...)
 	sort.SliceStable(rep.Files, func(i, j int) bool { return rep.Files[i].RelPath < rep.Files[j].RelPath })
 	rep.FinishedAt = time.Now()
@@ -359,11 +411,61 @@ func Verify(opts Options) (*Report, error) {
 	return rep, nil
 }
 
+// reuseCardSide decides whether card file f can skip its full re-read. It
+// can when the last check of this card verified the same path at the same
+// size, that hash still has a library row, and the card file's quick
+// fingerprint (size + first/last 64 KiB, ~128 KiB read) equals the one
+// recorded for those bytes at import. Returns the library row and the prior
+// verdict to reuse, or nil prior when the file must be read in full.
+func reuseCardSide(conn *sql.DB, prior map[string]db.CardReportFile, f CardFile) (db.LibraryEntry, *db.CardReportFile, error) {
+	p, ok := prior[f.RelPath]
+	if !ok || p.Size != f.Size {
+		return db.LibraryEntry{}, nil, nil
+	}
+	entry, found, err := db.LibraryEntryByHash(conn, p.Hash)
+	if err != nil || !found || entry.QuickHash == "" {
+		return db.LibraryEntry{}, nil, err
+	}
+	qh, err := hasher.QuickHash(f.AbsPath)
+	if err != nil || qh != entry.QuickHash {
+		// Unreadable or changed: the full read decides (and reports a
+		// read error as card_unreadable).
+		return db.LibraryEntry{}, nil, nil
+	}
+	return entry, &p, nil
+}
+
 // checkDestinations re-hashes the library copy and (when the backup is
 // reachable) the backup copy of one card file whose catalog row was found.
 // r.Hash is the card's digest — the ground truth both copies must match.
-func checkDestinations(r *FileResult, entry db.LibraryEntry, originals, backupRoot, backupState string) {
-	libState, libDetail := compareCopy(entry.ImportedPath, r.Size, r.Hash)
+func checkDestinations(r *FileResult, entry db.LibraryEntry, prior *db.CardReportFile,
+	originals, backupRoot, backupState string, countRead func(int64)) {
+	// A copy proven at this exact path by the last check, and not touched
+	// since, is re-checked by size only; anything else (moved, never
+	// proven, size changed, written to since) is re-hashed in full so a
+	// mismatch still gets its proper verdict.
+	var checkedAt time.Time
+	if prior != nil {
+		checkedAt, _ = time.Parse(time.RFC3339, prior.CheckedAt)
+	}
+	check := func(path, provenAt string) (copyState, string) {
+		if prior != nil && provenAt != "" && path == provenAt && !checkedAt.IsZero() {
+			if fi, err := os.Stat(path); err == nil && fi.Size() == r.Size && !changedSince(fi, checkedAt) {
+				return copyOK, ""
+			}
+		}
+		st, detail := compareCopy(path, r.Size, r.Hash)
+		if st != copyMissing {
+			countRead(r.Size)
+		}
+		return st, detail
+	}
+	var priorLib, priorBak string
+	if prior != nil {
+		priorLib, priorBak = prior.LibraryPath, prior.BackupPath
+	}
+
+	libState, libDetail := check(entry.ImportedPath, priorLib)
 	switch libState {
 	case copyMissing:
 		r.State, r.Detail = StateLibraryMissing, libDetail
@@ -385,7 +487,7 @@ func checkDestinations(r *FileResult, entry db.LibraryEntry, originals, backupRo
 		return
 	}
 	r.BackupPath = filepath.Join(backupRoot, rel)
-	bState, bDetail := compareCopy(r.BackupPath, r.Size, r.Hash)
+	bState, bDetail := check(r.BackupPath, priorBak)
 	switch bState {
 	case copyMissing:
 		r.State, r.Detail = StateBackupMissing, bDetail
@@ -488,6 +590,11 @@ func (r *Report) finalise(extra []string) {
 			plural(n, "file was", "files were"), pick(n, "its type is", "their types are"),
 			r.ignoredTypes(), pick(n, "it", "them")))
 	}
+	if r.FilesReused > 0 {
+		r.Notes = append(r.Notes, fmt.Sprintf(
+			"%s unchanged since the last check of this card %s confirmed by size and fingerprint, not re-read. Use Verify Card for a full re-read",
+			plural(r.FilesReused, "file", "files"), pick(r.FilesReused, "was", "were")))
+	}
 	if mediaTotal == 0 && counts[StateUnhandled] == 0 {
 		r.Notes = append(r.Notes, "No photos or videos found on the card")
 	}
@@ -497,6 +604,23 @@ func (r *Report) finalise(extra []string) {
 		counts[StateUnhandled] == 0 &&
 		r.BackupState != BackupDriveMissing &&
 		r.BackupState != BackupIncomplete
+}
+
+// ReadSummary says how much data the check read, e.g. "full check: read
+// 241.8 GB" or "read 20.1 GB of 241.8 GB — 1818 files unchanged since the
+// last check of this card were confirmed by size and fingerprint".
+func (r *Report) ReadSummary() string {
+	if r.Full || r.FilesReused == 0 {
+		mode := "read"
+		if r.Full {
+			mode = "full check: read"
+		}
+		return fmt.Sprintf("%s %s", mode, HumanBytes(r.BytesRead))
+	}
+	return fmt.Sprintf("read %s of %s — %s unchanged since the last check of this card %s confirmed by size and fingerprint",
+		HumanBytes(r.BytesRead), HumanBytes(r.BytesFull),
+		pick(r.FilesReused, "1 file", fmt.Sprintf("%d files", r.FilesReused)),
+		pick(r.FilesReused, "was", "were"))
 }
 
 // pick chooses the singular or plural wording for n.
