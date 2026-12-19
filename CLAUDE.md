@@ -123,9 +123,10 @@ the GitHub Release, and rewrites `version`/`sha256` in the
   made by hand in both the tap and `homebrew/framelog.rb`.
 
 Check it landed: the tap has a `framelog X` commit, then on a machine with
-it installed: quit Framelog, `brew update && brew upgrade --cask
---no-quarantine framelog`, reopen. The new app sees `daemon_version` ≠ its
-bundle version and reinstalls the core itself.
+it installed: quit Framelog, `brew update && brew upgrade --cask framelog`,
+`xattr -dr com.apple.quarantine /Applications/Framelog.app`, reopen. The new app sees `daemon_version` ≠ its bundle version and
+reinstalls the core itself. (Homebrew dropped `--no-quarantine`; clearing
+the attribute by hand replaces it.)
 
 ## Key design decisions (don't re-litigate without reading the rationale)
 
@@ -245,8 +246,8 @@ than `t.TempDir()` (which produces long paths under the test cache). See
   Once migrated, both `.ingest_trigger` and `.outgest_trigger` can be retired
   from the protocol.
 - **FL-601 codesigning/notarization:** deferred — requires a $99 Apple
-  Developer account. App runs unsigned; Homebrew users install with
-  `--no-quarantine`.
+  Developer account. App runs unsigned; after a Homebrew install
+  or upgrade, clear quarantine with `xattr -dr com.apple.quarantine /Applications/Framelog.app`.
 
 Phase 5 (migration/cutover) and the rest of Phase 6 (FL-602/603/604/605 —
 version stamping, installer DMG, crash/restart policy, release CI) are done.

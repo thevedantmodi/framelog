@@ -159,7 +159,7 @@ Lightroom's relationship to `originals/`.
 ## Phase 6 — Polish & distribution
 
 - **FL-601 — Codesigning + notarization** *(deferred — requires $99 Apple Developer
-  account)* — app runs unsigned for personal use; Homebrew users need `--no-quarantine`.
+  account)* — app runs unsigned for personal use; Homebrew users clear quarantine with `xattr -dr com.apple.quarantine /Applications/Framelog.app`.
   Revisit when distributing publicly.
 
 - **FL-605 ✓ — Release CI/CD** — `.github/workflows/release.yml` triggers on `v*` tags,
@@ -177,7 +177,7 @@ Lightroom's relationship to `originals/`.
   `make release` builds Go + Swift, copies binary into bundle, wraps in DMG.
   "Install Core…" button in the menu bar runs the bundled `framelogd install`.
   Distribution: GitHub Releases DMG + Homebrew tap (`homebrew/framelog.rb`).
-  Install: `brew tap thevedantmodi/framelog && brew install --cask --no-quarantine framelog`.
+  Install: `brew tap thevedantmodi/framelog && brew install --cask framelog`, then `xattr -dr com.apple.quarantine /Applications/Framelog.app`.
 
 - **FL-604 ✓ — Crash/restart policy** — `KeepAlive=true` in launchd plist; crash output
   goes to `~/Library/Logs/Framelog/crash.log`. Menu bar uses a POSIX socket ping to

@@ -2,8 +2,8 @@
 # The release workflow rewrites only the version and sha256 lines in the tap,
 # so any other change here must also be made in the tap by hand.
 cask "framelog" do
-  version "0.17.0"
-  sha256 "e4e464325316862ae82693aa8aeb12e7cb1662382f295d30ee4e782a36ce2359"
+  version "0.18.1"
+  sha256 "ae9fd883732a76bac1683bb8330562c5f4deecb424a503d273a7df0acf9b8b8c"
 
   url "https://github.com/thevedantmodi/framelog/releases/download/v#{version}/Framelog-#{version}.dmg"
   name "Framelog"

@@ -172,3 +172,32 @@ func TestCleanXMPCmd(t *testing.T) {
 		t.Errorf("photo removed: %v", err)
 	}
 }
+
+func TestInstallRemote(t *testing.T) {
+	const url = "git@example.com:me/photos.git"
+	cases := []struct {
+		name        string
+		remote      string
+		xmpSync     bool
+		wantURL     string
+		wantWarning bool
+	}{
+		{"no remote, sync off", "", false, "", false},
+		{"no remote, sync on", "", true, "", false},
+		{"remote, sync on", url, true, url, false},
+		// The menu bar app's auto-install after an upgrade passes its saved
+		// remote even with sync off; that must not fail the install.
+		{"remote, sync off is dropped", url, false, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, warning := installRemote(c.remote, c.xmpSync)
+			if got != c.wantURL {
+				t.Errorf("url = %q, want %q", got, c.wantURL)
+			}
+			if (warning != "") != c.wantWarning {
+				t.Errorf("warning = %q, want warning: %v", warning, c.wantWarning)
+			}
+		})
+	}
+}

@@ -12,7 +12,8 @@ and organizes exports — all automatically.
 
 ```bash
 brew tap thevedantmodi/framelog
-brew install --cask --no-quarantine framelog
+brew install --cask framelog
+xattr -dr com.apple.quarantine /Applications/Framelog.app   # app is unsigned; lets macOS open it
 ```
 
 Open **Framelog** from Launchpad or Spotlight. Click the menu bar icon (a
