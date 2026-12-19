@@ -501,7 +501,10 @@ type simReports struct{ s *sim }
 
 func (r *simReports) Activity() activity.Snapshot       { return r.s.tracker.Snapshot() }
 func (r *simReports) LastCard() (*db.CardReport, error) { return db.LastCardReport(r.s.conn) }
-func (r *simReports) CardPreview() *cardverify.Preview  { return r.s.watcher.CurrentPreview() }
+func (r *simReports) RecentCards(n int) ([]db.CardReport, error) {
+	return db.RecentCardReports(r.s.conn, n)
+}
+func (r *simReports) CardPreview() *cardverify.Preview { return r.s.watcher.CurrentPreview() }
 func (r *simReports) Backup() (ipc.BackupSummary, error) {
 	sum := ipc.BackupSummary{Pending: r.s.pipeline.BackupPending()}
 	last, err := db.LastBackupRun(r.s.conn)

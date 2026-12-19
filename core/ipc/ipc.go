@@ -86,6 +86,8 @@ type ReportProvider interface {
 	Activity() activity.Snapshot
 	Backup() (BackupSummary, error)
 	LastCard() (*db.CardReport, error)
+	// RecentCards returns up to n card reports, newest first.
+	RecentCards(n int) ([]db.CardReport, error)
 	// CardPreview is the quick "what's new" result for the mounted card,
 	// or nil when no card is mounted (or none has been scanned).
 	CardPreview() *cardverify.Preview
@@ -159,6 +161,7 @@ type CardSummary struct {
 	FilesIgnored  int      `json:"files_ignored"`
 	FilesNew      int      `json:"files_new"`
 	FilesExisting int      `json:"files_existing"`
+	FilesReused   int      `json:"files_reused"`
 	FileTypes     string   `json:"file_types"`
 	CameraModels  string   `json:"camera_models"`
 	CaptureFirst  string   `json:"capture_first"`
@@ -179,6 +182,7 @@ func NewCardSummary(r db.CardReport) CardSummary {
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, SafeToFormat: r.SafeToFormat,
 		FilesTotal: r.FilesTotal, BytesTotal: r.BytesTotal, FilesVerified: r.FilesVerified,
 		FilesProblem: r.FilesProblem, FilesIgnored: r.FilesIgnored, FilesNew: r.FilesNew, FilesExisting: r.FilesExisting,
+		FilesReused: r.FilesReused,
 		FileTypes: r.FileTypes, CameraModels: r.CameraModels,
 		CaptureFirst: r.CaptureFirst, CaptureLast: r.CaptureLast,
 		BackupState: r.BackupState, Problems: problems, ReportPath: r.ReportPath,
@@ -346,6 +350,16 @@ type verifyCardOKResp struct {
 	ProtocolVersion int         `json:"protocol_version"`
 	OK              bool        `json:"ok"`
 	Card            CardSummary `json:"card"`
+}
+
+// cardHistoryLimit caps card_history: the menu shows the last few cards; the
+// receipts folder has the rest.
+const cardHistoryLimit = 10
+
+type cardHistoryResp struct {
+	ProtocolVersion int           `json:"protocol_version"`
+	OK              bool          `json:"ok"`
+	Cards           []CardSummary `json:"cards"`
 }
 
 type backupNowOKResp struct {
@@ -527,6 +541,23 @@ func (s *Server) handleConn(conn net.Conn) {
 			return
 		}
 		s.writeResp(conn, verifyCardOKResp{ProtocolVersion: 1, OK: true, Card: NewCardSummary(rep)})
+
+	case "card_history":
+		if s.Reports == nil {
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "internal_error"})
+			return
+		}
+		reps, err := s.Reports.RecentCards(cardHistoryLimit)
+		if err != nil {
+			s.Logger.Log(logging.PrefixCore, fmt.Sprintf("ipc card_history: %v", err))
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "internal_error"})
+			return
+		}
+		cards := make([]CardSummary, 0, len(reps)) // [] not null when empty
+		for _, r := range reps {
+			cards = append(cards, NewCardSummary(r))
+		}
+		s.writeResp(conn, cardHistoryResp{ProtocolVersion: 1, OK: true, Cards: cards})
 
 	case "backup_now":
 		if s.Backup == nil {

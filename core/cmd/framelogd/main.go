@@ -293,9 +293,9 @@ type statusProvider struct {
 	configSetter    *configSetter
 }
 
-func (s *statusProvider) IngestRunning() bool      { return s.ingestPipeline.IngestRunning() }
-func (s *statusProvider) OutgestRunning() bool     { return s.outgestPipeline.OutgestRunning() }
-func (s *statusProvider) PhotoCount() (int, error) { return db.PhotoCount(s.dbConn) }
+func (s *statusProvider) IngestRunning() bool         { return s.ingestPipeline.IngestRunning() }
+func (s *statusProvider) OutgestRunning() bool        { return s.outgestPipeline.OutgestRunning() }
+func (s *statusProvider) PhotoCount() (int, error)    { return db.PhotoCount(s.dbConn) }
 func (s *statusProvider) LastImport() (string, error) { return db.LastImport(s.dbConn) }
 func (s *statusProvider) BackupDriveMounted() bool {
 	return backup.IsDriveMounted(s.configSetter.backupPath())
@@ -327,6 +327,9 @@ func (r *reportProvider) CardPreview() *cardverify.Preview {
 func (r *reportProvider) Activity() activity.Snapshot { return r.tracker.Snapshot() }
 
 func (r *reportProvider) LastCard() (*db.CardReport, error) { return db.LastCardReport(r.dbConn) }
+func (r *reportProvider) RecentCards(n int) ([]db.CardReport, error) {
+	return db.RecentCardReports(r.dbConn, n)
+}
 
 func (r *reportProvider) Backup() (ipc.BackupSummary, error) {
 	sum := ipc.BackupSummary{Pending: r.ingestPipeline.BackupPending()}

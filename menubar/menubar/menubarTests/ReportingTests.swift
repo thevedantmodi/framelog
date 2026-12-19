@@ -81,13 +81,66 @@ final class ReportingTests: XCTestCase {
         XCTAssertTrue(lines[0].contains("ARW 206 · JPG 206"))
     }
 
+    func testHowVerifiedLines_honestAboutReuse() {
+        XCTAssertEqual(cardHowVerifiedLines(card()), ["412 of 412 verified byte-for-byte"])
+        var c = card()
+        c.filesReused = 380
+        XCTAssertEqual(
+            cardHowVerifiedLines(c),
+            ["412 of 412 verified", "32 checked byte-for-byte · 380 unchanged since the last check"])
+        XCTAssertEqual(CardInfo(json: ["id": 3, "files_reused": 7])?.filesReused, 7)
+        XCTAssertEqual(CardInfo(json: ["id": 3])?.filesReused, 0, "older daemon")
+    }
+
+    func testProofAndHistoryLines() {
+        XCTAssertEqual(cardProofLine(card()), "412 files verified in library + on backup")
+        XCTAssertEqual(cardProofLine(card(backup: "not_configured")), "412 files verified in library")
+        XCTAssertNil(cardProofLine(card(safe: false)))
+        var c = card(safe: false)
+        c.finishedAt = "2026-11-05T10:00:00Z"
+        let now = ISO8601DateFormatter().date(from: "2026-11-07T10:00:00Z")!
+        let line = cardHistoryLine(c, now: now)
+        XCTAssertTrue(line.hasPrefix("✗ Untitled · "), line)
+        XCTAssertTrue(line.hasSuffix(" · 412 files"), line)
+    }
+
+    func testCardHistoryParsing() {
+        let json: [String: Any] = [
+            "ok": true,
+            "cards": [["id": 9, "volume_name": "A", "safe_to_format": true], ["id": 8, "volume_name": "B"]],
+        ]
+        XCTAssertEqual(CardInfo.history(json: json).map(\.id), [9, 8])
+        XCTAssertEqual(CardInfo.history(json: ["ok": false, "error": "unknown_command"]).count, 0)
+        XCTAssertEqual(CardInfo.history(json: nil).count, 0)
+    }
+
+    func testNotificationOpenPath() {
+        XCTAssertEqual(notificationOpenPath(["openPath": "/r.txt"], fileExists: { _ in true }), "/r.txt")
+        XCTAssertNil(notificationOpenPath(["openPath": "/gone.txt"], fileExists: { _ in false }))
+        XCTAssertNil(notificationOpenPath([:], fileExists: { _ in true }))
+    }
+
     func testCardNotification() {
         let ok = cardNotification(card())
         XCTAssertEqual(ok.title, "Untitled is safe to format")
-        XCTAssertEqual(ok.body, "All 412 files verified in your library and on the backup drive.")
+        XCTAssertEqual(
+            ok.body,
+            "412 files — every one found intact in your library and the backup drive, checked byte-for-byte. Click for the receipt."
+        )
 
-        let libOnly = cardNotification(card(backup: "not_configured"))
-        XCTAssertEqual(libOnly.body, "All 412 files verified in your library.")
+        var noReceipt = card(backup: "not_configured")
+        noReceipt.reportPath = nil
+        noReceipt.bytesTotal = 23_400_000_000
+        XCTAssertEqual(
+            cardNotification(noReceipt).body,
+            "412 files (\(byteString(23_400_000_000))) — every one found intact in your library, checked byte-for-byte.")
+
+        var reused = card()
+        reused.filesReused = 380
+        XCTAssertEqual(
+            cardNotification(reused).body,
+            "412 files — every one found intact in your library and the backup drive (380 unchanged since the last check). Click for the receipt."
+        )
 
         let bad = cardNotification(card(safe: false, problems: ["first", "second", "third"]))
         XCTAssertEqual(bad.title, "Don't format Untitled yet")

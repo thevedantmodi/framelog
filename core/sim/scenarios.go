@@ -205,6 +205,20 @@ var scenarios = []scenario{
 			c.note("verify again: %s", read)
 			c.expect(strings.HasPrefix(read, "read 0 B of ") && strings.Contains(read, "8 files unchanged"),
 				"second re-insert should re-read nothing, got %q", read)
+
+			// Recent Cards: every check so far, newest first, and the newest
+			// says how many files it confirmed without re-reading.
+			h, err := s.command("card_history")
+			if err != nil {
+				return err
+			}
+			cards, _ := h["cards"].([]any)
+			c.expect(h["ok"] == true && len(cards) == 3, "card_history = %d cards, want 3", len(cards))
+			if len(cards) > 0 {
+				newest, _ := cards[0].(map[string]any)
+				c.expect(newest["files_reused"] == float64(8), "newest files_reused = %v, want 8", newest["files_reused"])
+				c.note("menu Recent Cards: %d checks, newest reused %v files", len(cards), newest["files_reused"])
+			}
 			return nil
 		},
 	},

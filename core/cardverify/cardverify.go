@@ -709,6 +709,7 @@ func (r *Report) Summary() db.CardReport {
 		FilesIgnored:  counts[StateIgnored],
 		FilesNew:      newN,
 		FilesExisting: existing,
+		FilesReused:   r.FilesReused,
 		FileTypes:     formatTypes(types),
 		CameraModels:  strings.Join(sortedKeys(models), ", "),
 		CaptureFirst:  first,

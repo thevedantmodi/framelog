@@ -73,6 +73,28 @@ struct ContentView: View {
                 }
                 Button("Open Reports Folder") { status.openReportsFolder() }
             }
+            if let proof = cardProofLine(card) {
+                Text(proof)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if card.reportPath != nil {
+                Button("Open Receipt") { status.openLastCardReport() }
+            }
+            // Every recent card's verdict, each opening its own receipt.
+            if status.cardHistory.count > 1 {
+                Menu("Recent Cards") {
+                    ForEach(status.cardHistory, id: \.id) { past in
+                        if let path = past.reportPath {
+                            Button(cardHistoryLine(past)) { status.openReport(path) }
+                        } else {
+                            Text(cardHistoryLine(past))
+                        }
+                    }
+                    Divider()
+                    Button("Open Reports Folder") { status.openReportsFolder() }
+                }
+            }
         } else {
             Text("No card checked yet")
                 .foregroundStyle(.secondary)
