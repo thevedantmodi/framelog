@@ -265,6 +265,26 @@ func TestCardReport_RoundTrip(t *testing.T) {
 	}
 }
 
+func TestRecentCardReports(t *testing.T) {
+	conn := openReportTestDB(t)
+	if reps, err := RecentCardReports(conn, 5); err != nil || len(reps) != 0 {
+		t.Fatalf("empty = %v, %v", reps, err)
+	}
+	for i, name := range []string{"A", "B", "C"} {
+		r := CardReport{VolumeName: name, FilesTotal: 10, FilesReused: i, BackupState: "verified"}
+		if _, err := InsertCardReport(conn, r, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reps, err := RecentCardReports(conn, 2)
+	if err != nil || len(reps) != 2 {
+		t.Fatalf("RecentCardReports = %v, %v", reps, err)
+	}
+	if reps[0].VolumeName != "C" || reps[1].VolumeName != "B" || reps[0].FilesReused != 2 {
+		t.Errorf("want newest first with files_reused, got %+v", reps)
+	}
+}
+
 func TestBackupRuns(t *testing.T) {
 	conn := openReportTestDB(t)
 

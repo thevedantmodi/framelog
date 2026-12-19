@@ -20,12 +20,20 @@ type fakeReports struct {
 	backupErr error
 	card      *db.CardReport
 	cardErr   error
+	history   []db.CardReport
+	histErr   error
 }
 
 func (f *fakeReports) Activity() activity.Snapshot       { return f.act }
 func (f *fakeReports) Backup() (BackupSummary, error)    { return f.backup, f.backupErr }
 func (f *fakeReports) LastCard() (*db.CardReport, error) { return f.card, f.cardErr }
 func (f *fakeReports) CardPreview() *cardverify.Preview  { return f.preview }
+func (f *fakeReports) RecentCards(n int) ([]db.CardReport, error) {
+	if len(f.history) > n {
+		return f.history[:n], f.histErr
+	}
+	return f.history, f.histErr
+}
 
 type fakeCard struct {
 	rep db.CardReport
@@ -252,5 +260,38 @@ func TestSetImportTypes(t *testing.T) {
 	m = dialJSON(t, srv.SocketPath, `{"command":"set_import_types","types":null}`)
 	if m["ok"] != true || !config.IsImportable(".jpg") || config.IsImportable(".insv") {
 		t.Errorf("reset = %v", m)
+	}
+}
+
+func TestCardHistory(t *testing.T) {
+	fr := &fakeReports{history: []db.CardReport{
+		{ID: 9, VolumeName: "Untitled", SafeToFormat: true, FilesTotal: 412, FilesReused: 380, ReportPath: "/b.txt"},
+		{ID: 8, VolumeName: "Untitled", SafeToFormat: false, Problems: []string{"x"}},
+	}}
+	s := startReportServer(t, fr, nil, nil)
+	m := dial(t, s.SocketPath, "card_history")
+	cards, ok := m["cards"].([]any)
+	if m["ok"] != true || !ok || len(cards) != 2 {
+		t.Fatalf("card_history = %v", m)
+	}
+	first := cards[0].(map[string]any)
+	if first["id"] != float64(9) || first["files_reused"] != float64(380) || first["report_path"] != "/b.txt" {
+		t.Errorf("first card = %v", first)
+	}
+}
+
+func TestCardHistory_EmptyIsArray(t *testing.T) {
+	s := startReportServer(t, &fakeReports{}, nil, nil)
+	m := dial(t, s.SocketPath, "card_history")
+	if cards, ok := m["cards"].([]any); m["ok"] != true || !ok || len(cards) != 0 {
+		t.Errorf("card_history = %#v, want ok with empty array", m)
+	}
+}
+
+func TestCardHistory_ErrorIsInternal(t *testing.T) {
+	s := startReportServer(t, &fakeReports{histErr: errors.New("db gone")}, nil, nil)
+	m := dial(t, s.SocketPath, "card_history")
+	if m["ok"] != false || m["error"] != "internal_error" {
+		t.Errorf("card_history = %v", m)
 	}
 }

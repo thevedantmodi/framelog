@@ -71,6 +71,9 @@ struct CardInfo: Equatable {
     var filesProblem: Int
     var filesNew: Int
     var filesExisting: Int
+    // Verified files the automatic check confirmed by size and fingerprint
+    // (unchanged since this card's last check) instead of re-reading them.
+    var filesReused: Int = 0
     var fileTypes: String
     var cameraModels: String
     var backupState: String  // verified | not_configured | drive_missing | incomplete
@@ -97,6 +100,14 @@ extension CardInfo {
             backupState: json["backup_state"] as? String ?? "",
             problems: json["problems"] as? [String] ?? [],
             reportPath: nonEmpty(json["report_path"] as? String))
+        filesReused = json["files_reused"] as? Int ?? 0
+    }
+
+    // Parses a card_history response's "cards" array, newest first.
+    static func history(json: [String: Any]?) -> [CardInfo] {
+        guard let json, json["ok"] as? Bool == true, let cards = json["cards"] as? [[String: Any]]
+        else { return [] }
+        return cards.compactMap { CardInfo(json: $0) }
     }
 }
 
@@ -240,7 +251,7 @@ func cardDetailLines(_ c: CardInfo, now: Date = Date()) -> [String] {
     if c.filesNew > 0 || c.filesExisting > 0 {
         lines.append("\(c.filesNew) newly imported · \(c.filesExisting) already in library")
     }
-    lines.append("\(c.filesVerified) of \(c.filesTotal) verified byte-for-byte")
+    lines.append(contentsOf: cardHowVerifiedLines(c))
     lines.append(cardBackupLine(c))
     lines += c.problems.map { "⚠ \($0)" }
     if let when = relativeTime(iso: c.finishedAt, now: now) {
@@ -249,15 +260,56 @@ func cardDetailLines(_ c: CardInfo, now: Date = Date()) -> [String] {
     return lines
 }
 
-// Notification for a newly finished card report.
+// How the files were verified, honest about the incremental check: files
+// unchanged since the card's last check were confirmed by size and
+// fingerprint, not re-read.
+func cardHowVerifiedLines(_ c: CardInfo) -> [String] {
+    guard c.filesReused > 0 else {
+        return ["\(c.filesVerified) of \(c.filesTotal) verified byte-for-byte"]
+    }
+    let reread = max(c.filesVerified - c.filesReused, 0)
+    return [
+        "\(c.filesVerified) of \(c.filesTotal) verified",
+        "\(reread) checked byte-for-byte · \(c.filesReused) unchanged since the last check",
+    ]
+}
+
+// "412 files (23.4 GB)", or just the count when the size is unknown.
+func cardSizeText(_ c: CardInfo) -> String {
+    let files = plural(c.filesTotal, "file", "files")
+    return c.bytesTotal > 0 ? "\(files) (\(byteString(c.bytesTotal)))" : files
+}
+
+// The proof, one line under the verdict: what was checked and where.
+// nil when the card isn't safe (the verdict's problems say why instead).
+func cardProofLine(_ c: CardInfo) -> String? {
+    guard c.safeToFormat, c.filesTotal > 0 else { return nil }
+    let where_ = c.backupState == "verified" ? "in library + on backup" : "in library"
+    return "\(cardSizeText(c)) verified \(where_)"
+}
+
+// One line in Recent Cards: "✓ Untitled · 2 days ago · 412 files (23.4 GB)".
+func cardHistoryLine(_ c: CardInfo, now: Date = Date()) -> String {
+    var parts = ["\(c.safeToFormat ? "✓" : "✗") \(c.volumeName)"]
+    if let when = relativeTime(iso: c.finishedAt, now: now) { parts.append(when) }
+    parts.append(cardSizeText(c))
+    return parts.joined(separator: " · ")
+}
+
+// Notification for a newly finished card report. Clicking it opens the
+// receipt, so the body says so when there is one.
 func cardNotification(_ c: CardInfo) -> (title: String, body: String) {
     if c.safeToFormat {
+        guard c.filesTotal > 0 else {
+            return ("\(c.volumeName) is safe to format", "No photos or videos were on the card.")
+        }
         let where_ =
-            c.backupState == "verified" ? "in your library and on the backup drive" : "in your library"
-        let body =
-            c.filesTotal == 0
-            ? "No photos or videos were on the card."
-            : "All \(plural(c.filesTotal, "file", "files")) verified \(where_)."
+            c.backupState == "verified" ? "your library and the backup drive" : "your library"
+        var body = "\(cardSizeText(c)) — every one found intact in \(where_)"
+        body +=
+            c.filesReused > 0
+            ? " (\(c.filesReused) unchanged since the last check)." : ", checked byte-for-byte."
+        if c.reportPath != nil { body += " Click for the receipt." }
         return ("\(c.volumeName) is safe to format", body)
     }
     var body = c.problems.first ?? "\(plural(c.filesProblem, "file needs", "files need")) attention."

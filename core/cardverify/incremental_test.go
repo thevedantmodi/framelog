@@ -96,6 +96,12 @@ func TestIncremental_SecondCheckReadsOnlyNewFiles(t *testing.T) {
 	if !strings.Contains(strings.Join(r.Notes, "\n"), "confirmed by size and fingerprint") {
 		t.Errorf("notes missing reuse line: %v", r.Notes)
 	}
+	if rec := RenderReceipt(r); !strings.Contains(rec, "5/5 verified (1 re-read with SHA-256 now; 4 unchanged") {
+		t.Errorf("receipt library line wrong:\n%s", rec)
+	}
+	if got := r.Summary().FilesReused; got != 4 {
+		t.Errorf("DB report FilesReused = %d, want 4", got)
+	}
 }
 
 func TestIncremental_FullCheckRereadsEverything(t *testing.T) {

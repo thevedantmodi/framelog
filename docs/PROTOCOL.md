@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS card_reports (
     files_ignored    INTEGER,  -- known types switched off in File Types (§12)
     files_new        INTEGER,  -- verified, imported during this card session
     files_existing   INTEGER,  -- verified, already in the library beforehand
+    files_reused     INTEGER,  -- verified by size + fingerprint, unchanged since the card's last check (§10); 0 = full check
     file_types       TEXT,     -- "ARW 312 · JPG 312 · MP4 4"
     camera_models    TEXT,     -- comma-separated
     capture_first    TEXT,     -- exiftool layout "YYYY:MM:DD HH:MM:SS"
@@ -135,6 +136,7 @@ never leaves the frontend holding a dead connection.
 {"command": "resume"}
 {"command": "verify_card"}
 {"command": "backup_now"}
+{"command": "card_history"}
 {"command": "set_import_types", "types": [".arw", ".hif", ".mp4"]}
 {"command": "set_import_types", "types": null}
 ```
@@ -150,6 +152,11 @@ a never-importable type (`.xml`, `.xmp`, `.png`). Applies immediately, no restar
 camera card — no copy, no import — and replies when it finishes (as long as
 re-reading the card takes). Read-only, so it is allowed while paused. Use it
 after reconnecting the backup drive, or right before formatting.
+
+`card_history` returns the last 10 card reports, newest first, for the menu's Recent
+Cards list: `{"ok": true, "cards": [ …same shape as last_card… ]}`. `cards` is always an
+array (`[]` before the first card). Errors: `internal_error`. Read-only; allowed while
+paused. Older daemons answer `unknown_command`; treat that as no history.
 
 `backup_now` copies `originals/` to the configured backup drive now (the
 "Retry Backup" action). It shares ingest's running flag, so it returns
@@ -203,6 +210,7 @@ Pause state is in-memory only — it resets to unpaused on every daemon restart
                "started_at": "2026-11-07T17:58:02Z", "finished_at": "2026-11-07T18:09:30Z",
                "safe_to_format": true, "files_total": 412, "bytes_total": 23400000000,
                "files_verified": 412, "files_problem": 0, "files_new": 400, "files_existing": 12,
+               "files_reused": 0,
                "file_types": "ARW 206 · JPG 206", "camera_models": "ILCE-7CM2",
                "capture_first": "2026:11:07 09:12:44", "capture_last": "2026:11:07 16:40:02",
                "backup_state": "verified", "problems": [],
@@ -260,7 +268,10 @@ which is what an older daemon sends):
   "⚠ N library files were changed by another app — the backup kept the originals";
   `framelog.log` lists them (`changed in library: <path>`).
 - `last_card` — the newest `card_reports` row. Absent until the first card has been
-  verified. `problems` is always an array.
+  verified. `problems` is always an array. `files_reused` (absent from older daemons = 0)
+  is how many verified files were confirmed by size and fingerprint instead of re-read;
+  the menu and notification say so instead of claiming "byte-for-byte" for those. Clicking
+  the card notification opens `report_path`.
 
 `verify_card` errors: `no_card` (no removable volume with `DCIM/` or
 `PRIVATE/M4ROOT/CLIP/`), `card_busy` (a card is being copied/verified right now),

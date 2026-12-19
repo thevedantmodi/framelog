@@ -279,6 +279,9 @@ final class FramelogStatus: ObservableObject {
     @Published private(set) var finishedLine: String?
     @Published private(set) var menuBarBadge: MenuBarBadge = .none
     @Published private(set) var lastCard: CardInfo?
+    // The last few card checks (card_history), newest first, for Recent Cards.
+    @Published private(set) var cardHistory: [CardInfo] = []
+    private var historyCardID: Int?
     @Published private(set) var backupProblem: String?
     @Published private(set) var backupPending = false
     @Published private(set) var cardPreview: PreviewInfo?
@@ -315,6 +318,7 @@ final class FramelogStatus: ObservableObject {
     private var hasAutoInstalled = false
 
     init() {
+        NotificationClicks.shared.install()
         requestNotificationPermissionIfNeeded()
         refreshLoginItemStatus()
         scheduleTimer(busy: false)
@@ -495,6 +499,7 @@ final class FramelogStatus: ObservableObject {
         backupProblem = backup.flatMap { backupProblemLine($0, configured: backupConfigured) }
         backupPending = backupConfigured && (backup?.pending ?? false)
         lastCard = card
+        refreshCardHistory(latestID: card?.id)
         cardPreview = preview.flatMap { shouldShowPreview($0, lastCard: card) ? $0 : nil }
         let previewKey = preview.map { "\($0.volumeName)|\($0.checkedAt)" }
 
@@ -506,7 +511,7 @@ final class FramelogStatus: ObservableObject {
             }
             if let card, card.id != lastSeenCardID {
                 let n = cardNotification(card)
-                postNotification(title: n.title, body: n.body)
+                postNotification(title: n.title, body: n.body, openPath: card.reportPath)
             }
             if let backup, !backup.lastRunAt.isEmpty, backup.lastRunAt != lastSeenBackupRunAt,
                 let n = backupFailureNotification(backup)
@@ -611,7 +616,34 @@ final class FramelogStatus: ObservableObject {
 
     func openLastCardReport() {
         guard let path = lastCard?.reportPath else { return }
+        openReport(path)
+    }
+
+    func openReport(_ path: String) {
         NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    // Re-fetches card_history only when a new card report appears (or on
+    // the first poll), not on every status poll.
+    private func refreshCardHistory(latestID: Int?) {
+        guard let latestID, latestID != historyCardID else { return }
+        #if DEBUG
+            if isDemoMode {
+                cardHistory = lastCard.map { [$0] } ?? []
+                historyCardID = latestID
+                return
+            }
+        #endif
+        let socket = FramelogPaths.socket.path
+        Task.detached {
+            let json = sendSocketCommand(socketPath: socket, payload: "{\"command\":\"card_history\"}")
+            let cards = CardInfo.history(json: json)
+            await MainActor.run {
+                guard json != nil else { return }  // unreachable: retry next poll
+                self.cardHistory = cards
+                self.historyCardID = latestID
+            }
+        }
     }
 
     func openReportsFolder() {
@@ -637,13 +669,14 @@ final class FramelogStatus: ObservableObject {
             title: "Framelog", body: importDeltaMessage(oldCount: oldCount, newCount: newCount))
     }
 
-    private func postNotification(title: String, body: String) {
+    private func postNotification(title: String, body: String, openPath: String? = nil) {
         #if DEBUG
             if isDemoMode { return }  // demo cards are fake — don't notify
         #endif
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
+        if let openPath { content.userInfo = [NotificationClicks.openPathKey: openPath] }
         let req = UNNotificationRequest(
             identifier: UUID().uuidString, content: content, trigger: nil)
         Task { try? await UNUserNotificationCenter.current().add(req) }

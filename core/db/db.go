@@ -182,6 +182,9 @@ CREATE TABLE IF NOT EXISTS backup_runs (
 	if err := ensureColumn(db, "card_reports", "files_ignored", "INTEGER"); err != nil {
 		return err
 	}
+	if err := ensureColumn(db, "card_reports", "files_reused", "INTEGER"); err != nil {
+		return err
+	}
 	_, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_photos_quick_hash ON photos(quick_hash)")
 	return err
 }
@@ -343,6 +346,10 @@ type CardReport struct {
 	// import (same card re-inserted, or a file shot on two cards).
 	FilesNew      int
 	FilesExisting int
+	// FilesReused counts verified files an incremental check confirmed by
+	// size and fingerprint (unchanged since the last check of this card)
+	// instead of re-reading them; 0 for a full check.
+	FilesReused int
 	FileTypes     string // e.g. "ARW 312 · JPG 312 · MP4 4"
 	CameraModels  string // comma-separated, e.g. "ILCE-7CM2"
 	CaptureFirst  string // exiftool layout "2006:01:02 15:04:05", "" if unknown
@@ -380,12 +387,12 @@ func InsertCardReport(db *sql.DB, r CardReport, files []CardReportFile) (int64, 
 	res, err := tx.Exec(`
 INSERT INTO card_reports
     (volume_name, volume_uuid, started_at, finished_at, files_total, bytes_total,
-     files_verified, files_problem, files_ignored, files_new, files_existing, file_types,
-     camera_models, capture_first, capture_last, backup_state, safe_to_format, problems,
-     report_path)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     files_verified, files_problem, files_ignored, files_new, files_existing, files_reused,
+     file_types, camera_models, capture_first, capture_last, backup_state, safe_to_format,
+     problems, report_path)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.VolumeName, r.VolumeUUID, r.StartedAt, r.FinishedAt, r.FilesTotal, r.BytesTotal,
-		r.FilesVerified, r.FilesProblem, r.FilesIgnored, r.FilesNew, r.FilesExisting, r.FileTypes,
+		r.FilesVerified, r.FilesProblem, r.FilesIgnored, r.FilesNew, r.FilesExisting, r.FilesReused, r.FileTypes,
 		r.CameraModels, r.CaptureFirst, r.CaptureLast, r.BackupState, r.SafeToFormat,
 		strings.Join(r.Problems, "\n"), r.ReportPath)
 	if err != nil {
@@ -416,29 +423,43 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 // LastCardReport returns the most recent card report, or nil when no card
 // has ever been verified.
 func LastCardReport(db *sql.DB) (*CardReport, error) {
-	var r CardReport
-	var problems, reportPath sql.NullString
-	err := db.QueryRow(`
+	reps, err := RecentCardReports(db, 1)
+	if err != nil || len(reps) == 0 {
+		return nil, err
+	}
+	return &reps[0], nil
+}
+
+// RecentCardReports returns up to n card reports, newest first.
+func RecentCardReports(db *sql.DB, n int) ([]CardReport, error) {
+	rows, err := db.Query(`
 SELECT id, volume_name, volume_uuid, started_at, finished_at, files_total, bytes_total,
        files_verified, files_problem, COALESCE(files_ignored, 0), files_new, files_existing,
-       file_types, camera_models, capture_first, capture_last, backup_state, safe_to_format,
-       problems, report_path
-FROM card_reports ORDER BY id DESC LIMIT 1`).Scan(
-		&r.ID, &r.VolumeName, &r.VolumeUUID, &r.StartedAt, &r.FinishedAt, &r.FilesTotal,
-		&r.BytesTotal, &r.FilesVerified, &r.FilesProblem, &r.FilesIgnored, &r.FilesNew, &r.FilesExisting,
-		&r.FileTypes, &r.CameraModels, &r.CaptureFirst, &r.CaptureLast,
-		&r.BackupState, &r.SafeToFormat, &problems, &reportPath)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
+       COALESCE(files_reused, 0), file_types, camera_models, capture_first, capture_last,
+       backup_state, safe_to_format, problems, report_path
+FROM card_reports ORDER BY id DESC LIMIT ?`, n)
 	if err != nil {
 		return nil, err
 	}
-	if problems.String != "" {
-		r.Problems = strings.Split(problems.String, "\n")
+	defer rows.Close()
+	var out []CardReport
+	for rows.Next() {
+		var r CardReport
+		var problems, reportPath sql.NullString
+		if err := rows.Scan(
+			&r.ID, &r.VolumeName, &r.VolumeUUID, &r.StartedAt, &r.FinishedAt, &r.FilesTotal,
+			&r.BytesTotal, &r.FilesVerified, &r.FilesProblem, &r.FilesIgnored, &r.FilesNew, &r.FilesExisting,
+			&r.FilesReused, &r.FileTypes, &r.CameraModels, &r.CaptureFirst, &r.CaptureLast,
+			&r.BackupState, &r.SafeToFormat, &problems, &reportPath); err != nil {
+			return nil, err
+		}
+		if problems.String != "" {
+			r.Problems = strings.Split(problems.String, "\n")
+		}
+		r.ReportPath = reportPath.String
+		out = append(out, r)
 	}
-	r.ReportPath = reportPath.String
-	return &r, nil
+	return out, rows.Err()
 }
 
 // Backup run outcomes (backup_runs.outcome) — closed set, PROTOCOL.md §1.

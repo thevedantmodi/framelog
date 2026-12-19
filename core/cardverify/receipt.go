@@ -92,7 +92,12 @@ func RenderReceipt(r *Report) string {
 	fmt.Fprintf(tw, "Imported:\t%d new, %d already in library\n", sum.FilesNew, sum.FilesExisting)
 	libOK := sum.FilesTotal - counts[StateNotInLibrary] - counts[StateLibraryMissing] -
 		counts[StateLibraryMismatch] - counts[StateCardUnreadable]
-	fmt.Fprintf(tw, "Library:\t%d/%d verified (SHA-256 re-read from card and library)\n", libOK, sum.FilesTotal)
+	how := "SHA-256 re-read from card and library"
+	if r.FilesReused > 0 {
+		how = fmt.Sprintf("%d re-read with SHA-256 now; %d unchanged since this card's last check, "+
+			"confirmed by size and fingerprint", libOK-r.FilesReused, r.FilesReused)
+	}
+	fmt.Fprintf(tw, "Library:\t%d/%d verified (%s)\n", libOK, sum.FilesTotal, how)
 	switch r.BackupState {
 	case BackupNotConfigured:
 		fmt.Fprintf(tw, "Backup:\tnot configured\n")
