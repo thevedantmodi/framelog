@@ -135,9 +135,10 @@ func main() {
 			fmt.Fprintf(os.Stderr, "framelogd install: read config: %v\n", err)
 			os.Exit(1)
 		}
-		if remoteURL != "" && !userCfg.XMPSync {
-			fmt.Fprintln(os.Stderr, "framelogd install: --remote needs XMP sync; run `framelogd xmp-sync on` first")
-			os.Exit(1)
+		var warning string
+		remoteURL, warning = installRemote(remoteURL, userCfg.XMPSync)
+		if warning != "" {
+			fmt.Fprintln(os.Stderr, "framelogd install: "+warning)
 		}
 		gitPath, gitErr := gitops.FindGit()
 		if gitErr != nil && userCfg.XMPSync {
@@ -704,4 +705,16 @@ func run(rc *runConfig, stop <-chan struct{}) error {
 		rc.logger.Log(logging.PrefixCore, err.Error()+" — exiting for launchd restart")
 	}
 	return err
+}
+
+// installRemote decides which git remote `install` wires up. A remote only
+// matters to XMP git sync, so with sync off it is dropped with a warning
+// instead of failing the install: the menu bar app passes its saved remote
+// on every install, including the automatic one after an upgrade, and a
+// failed install leaves the old daemon running (seen on the 0.18.1 upgrade).
+func installRemote(remoteURL string, xmpSync bool) (url, warning string) {
+	if remoteURL == "" || xmpSync {
+		return remoteURL, ""
+	}
+	return "", "ignoring --remote: XMP sync is off (run `framelogd xmp-sync on` to use it)"
 }

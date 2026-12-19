@@ -316,7 +316,9 @@ daemon restart. There is no IPC command for it.
 With XMP sync **off** (the default): ingest writes no `.xmp` sidecars, nothing runs
 `git`, the XMP watcher is not started, startup does not `git init originals/`, and
 `git` need not be installed. An existing `originals/.git` is left untouched.
-`framelogd install --remote` is refused.
+`framelogd install --remote <url>` ignores the remote with a warning and installs anyway
+(the menu bar app passes its saved remote on every install, including the automatic
+one after an upgrade).
 
 `framelogd clean-xmp [--dry-run]` deletes every `.xmp` file (any case, regular files
 only, symlinks not followed) under `originals/`, skipping `.git/` so the sidecars stay
