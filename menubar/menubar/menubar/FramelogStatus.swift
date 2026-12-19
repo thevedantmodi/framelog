@@ -274,8 +274,8 @@ final class FramelogStatus: ObservableObject {
     // Run-level progress (RunProgress.swift): bar + percent, elapsed / ETA,
     // pipeline checklist, and the short "Done" banner after a run.
     @Published private(set) var progressLine: String?
-    @Published private(set) var timingLine: String?
-    @Published private(set) var pipelineLine: String?
+    @Published private(set) var runTimingLine: String?
+    @Published private(set) var runStepsLine: String?
     @Published private(set) var finishedLine: String?
     @Published private(set) var menuBarBadge: MenuBarBadge = .none
     @Published private(set) var lastCard: CardInfo?
@@ -461,9 +461,9 @@ final class FramelogStatus: ObservableObject {
             let phases = pipelinePhases(run, backupConfigured: backupConfigured)
             let step = phaseFraction(a)
             progressLine = step.map { progressBarText($0) }
-            timingLine = menubar.timingLine(
+            runTimingLine = timingLine(
                 elapsed: now.timeIntervalSince(run.startedAt), eta: phaseETA(a, now: now))
-            pipelineLine = menubar.pipelineLine(phases: phases, current: a.phase)
+            runStepsLine = pipelineLine(phases: phases, current: a.phase)
             finishedLine = nil
             menuBarBadge = .progress(
                 overallFraction(phases: phases, current: a.phase, phase: step))
@@ -471,8 +471,8 @@ final class FramelogStatus: ObservableObject {
         }
 
         progressLine = nil
-        timingLine = nil
-        pipelineLine = nil
+        runTimingLine = nil
+        runStepsLine = nil
         if let f = runTracker.banner(now: now) {
             finishedLine = finishedBannerLine(f, lastCard: card)
             menuBarBadge = finishedNeedsAttention(f, lastCard: card) ? .attention : .done
