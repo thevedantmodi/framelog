@@ -220,6 +220,58 @@ Lightroom's relationship to `originals/`.
 
 ---
 
+## Phase 8 — Own the storage engine (planned)
+
+**Goal:** Replace the external tools that do framelog's hardest work (`git` for edit
+history, `rclone` for backup, `exiftool` for metadata) with code framelog owns, so the
+core is a storage engine rather than a coordinator of subprocesses. Measure everything.
+
+**Rules for this phase:**
+- **One dependency at a time, behind the existing package boundary.** `gitops`, `backup`
+  and `exif` already isolate their tools; swap the implementation, keep the callers.
+  Never a from-scratch rewrite: framelog keeps running on real cards throughout.
+- **Stay in Go.** A language change is not the point.
+- **Keep every guarantee that exists today.** Backups stay immutable (a rewritten or
+  deleted original must never propagate — see CLAUDE.md, `rclone copy --immutable`).
+  The card verdict stays a byte-level proof. XMP history stays opt-in (`xmp_sync`).
+- **Write each piece by hand,** well enough to explain every design decision.
+- Each ticket ends with a benchmark and a write-up.
+
+- **FL-801 — Content-addressed object store** *(replaces `git` for XMP history)*
+  Objects keyed by SHA-256 (already computed at ingest), snapshots as Merkle trees,
+  content-defined chunking (FastCDC) for dedup, GC for old XMP versions.
+  *Acceptance:* every operation the git history supports today (commit on edit, view
+  and restore a past version, push to a remote) works without the git binary; a
+  migration imports existing `originals/.git` history; `PROTOCOL.md §6` updated.
+
+- **FL-802 — Verified incremental backup on the store** *(replaces `rclone`)*
+  Copy only objects the backup lacks, resume after an unplug, never overwrite or delete
+  an object on the backup, compare snapshot root hashes at the end.
+  *Acceptance:* a pulled-drive scenario in `core/sim` resumes without recopying finished
+  objects; immutability conflicts still count as `files_kept`; backup time before/after
+  recorded.
+
+- **FL-803 — Crash-safe ingest**
+  Each card import is a transaction: journal → copy → `fsync` → atomic rename → SQLite
+  commit, with recovery on daemon restart.
+  *Acceptance:* fault-injection tests `kill -9` the daemon at every step and prove no
+  file is lost, duplicated or half-written; extends the existing invariant tests.
+
+- **FL-804 — Native metadata parsing** *(replaces `exiftool`)*
+  Parse TIFF/EXIF/ARW/HEIF headers and XMP in Go for the fields framelog uses (capture
+  time, offset, camera body). The XAVC `nrtmeta` sidecar override stays.
+  *Acceptance:* matches exiftool's output on a corpus of real files from every supported
+  type; `exiftool` drops from the required dependencies in the README and the cask.
+
+- **FL-805 — Measure the pipeline**
+  Import throughput vs. the card's raw read speed, parallel hashing workers, verify and
+  backup times before and after each Phase 8 ticket.
+  *Acceptance:* a `make bench` target and a results table in `docs/`.
+
+**Suggested order:** FL-805 first (a baseline to beat) → FL-803 → FL-801 → FL-802 → FL-804.
+
+---
+
 ## Definition of Done (applies to every ticket)
 
 - [ ] No new external dependency is added without checking it's actually used (the
