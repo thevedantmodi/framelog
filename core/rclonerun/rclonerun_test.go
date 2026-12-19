@@ -161,3 +161,73 @@ func TestExplain_TruncatesLongFallback(t *testing.T) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+// TestRun_ImmutableConflictsAreKeptNotFailed uses rclone's real --immutable
+// output: the conflicting file is reported as kept, not failed.
+func TestRun_ImmutableConflictsAreKeptNotFailed(t *testing.T) {
+	rclone := writeFakeBin(t, t.TempDir(), "rclone", `cat >&2 <<'EOF2'
+{"level":"error","msg":"Source and destination exist but do not match: immutable file modified","object":"2026/09/05/a.jpg"}
+{"level":"info","msg":"Copied (new)","object":"2026/12/16/new.arw"}
+{"level":"error","msg":"Can't retry any of the errors - not attempting retries"}
+{"level":"notice","msg":"Failed to copy: immutable file modified"}
+EOF2
+exit 6`)
+	res, err := Run(rclone, []string{"copy", "src", "dst", "--immutable"}, nil)
+	if err == nil {
+		t.Fatal("want rclone's non-zero exit reported")
+	}
+	if got := res.KeptObjects(); len(got) != 1 || got[0] != "2026/09/05/a.jpg" {
+		t.Errorf("KeptObjects = %v", got)
+	}
+	if !res.OnlyKept() {
+		t.Error("OnlyKept = false, want true")
+	}
+	if f := res.WithoutKept().FailedObjects(); len(f) != 0 {
+		t.Errorf("WithoutKept().FailedObjects = %v, want none", f)
+	}
+	if res.Copied != 1 {
+		t.Errorf("Copied = %d, want 1", res.Copied)
+	}
+}
+
+func TestRun_ImmutableMixedWithRealFailure(t *testing.T) {
+	rclone := writeFakeBin(t, t.TempDir(), "rclone", `cat >&2 <<'EOF2'
+{"level":"error","msg":"Source and destination exist but do not match: immutable file modified","object":"a.jpg"}
+{"level":"error","msg":"Failed to copy: write: no space left on device","object":"b.arw"}
+EOF2
+exit 1`)
+	res, err := Run(rclone, []string{"copy", "src", "dst", "--immutable"}, nil)
+	if res.OnlyKept() {
+		t.Fatal("OnlyKept = true with a real failure present")
+	}
+	r := res.WithoutKept()
+	if f := r.FailedObjects(); len(f) != 1 || f[0] != "b.arw" {
+		t.Errorf("real failures = %v, want [b.arw]", f)
+	}
+	if msg := Explain(r, err); msg != "Backup drive is full" {
+		t.Errorf("Explain = %q", msg)
+	}
+}
+
+// TestRun_TimestampOnlyIsNeitherKeptNorFailed uses rclone v1.76's real output
+// for a file whose bytes match the backup but whose modification time moved
+// (touched, restored): it is logged both ways, and is harmless.
+func TestRun_TimestampOnlyIsNeitherKeptNorFailed(t *testing.T) {
+	rclone := writeFakeBin(t, t.TempDir(), "rclone", `cat >&2 <<'EOF2'
+{"level":"error","msg":"Timestamp mismatch between immutable objects","object":"same.jpg"}
+{"level":"error","msg":"Source and destination exist but do not match: immutable file modified","object":"edit.jpg"}
+{"level":"error","msg":"Source and destination exist but do not match: immutable file modified","object":"same.jpg"}
+{"level":"error","msg":"Can't retry any of the errors - not attempting retries"}
+EOF2
+exit 6`)
+	res, _ := Run(rclone, []string{"copy", "src", "dst", "--immutable"}, nil)
+	if got := res.KeptObjects(); len(got) != 1 || got[0] != "edit.jpg" {
+		t.Errorf("KeptObjects = %v, want [edit.jpg]", got)
+	}
+	if !res.OnlyKept() {
+		t.Error("OnlyKept = false")
+	}
+	if f := res.WithoutKept().FailedObjects(); len(f) != 0 {
+		t.Errorf("failures = %v, want none", f)
+	}
+}

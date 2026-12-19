@@ -176,6 +176,9 @@ CREATE TABLE IF NOT EXISTS backup_runs (
 	if err := ensureColumn(db, "photos", "quick_hash", "TEXT"); err != nil {
 		return err
 	}
+	if err := ensureColumn(db, "backup_runs", "files_kept", "INTEGER"); err != nil {
+		return err
+	}
 	if err := ensureColumn(db, "card_reports", "files_ignored", "INTEGER"); err != nil {
 		return err
 	}
@@ -258,16 +261,17 @@ type LibraryEntry struct {
 	ImportTimestamp string
 	CaptureDate     string
 	CameraModel     string
+	QuickHash       string // "" when not yet computed (older rows)
 }
 
 // LibraryEntryByHash returns where (and when) the bytes with this hash were
 // imported, and whether a row exists at all. Used by card verification to
 // find a card file's copy in originals/.
 func LibraryEntryByHash(db *sql.DB, hash string) (LibraryEntry, bool, error) {
-	var p, ts, cd, cm sql.NullString
+	var p, ts, cd, cm, qh sql.NullString
 	err := db.QueryRow(`
-SELECT imported_path, import_timestamp, capture_date, camera_model
-FROM photos WHERE hash = ?`, hash).Scan(&p, &ts, &cd, &cm)
+SELECT imported_path, import_timestamp, capture_date, camera_model, quick_hash
+FROM photos WHERE hash = ?`, hash).Scan(&p, &ts, &cd, &cm, &qh)
 	if err == sql.ErrNoRows {
 		return LibraryEntry{}, false, nil
 	}
@@ -275,7 +279,49 @@ FROM photos WHERE hash = ?`, hash).Scan(&p, &ts, &cd, &cm)
 		return LibraryEntry{}, false, err
 	}
 	return LibraryEntry{ImportedPath: p.String, ImportTimestamp: ts.String,
-		CaptureDate: cd.String, CameraModel: cm.String}, true, nil
+		CaptureDate: cd.String, CameraModel: cm.String, QuickHash: qh.String}, true, nil
+}
+
+// LastVerifiedFiles returns, for the card with this volume UUID, every card
+// path whose most recent check ended "verified", keyed by card_path. A path
+// whose latest row is any other state is left out, so a file that last
+// failed is always checked in full again. Empty UUID → empty map (a card
+// that can't be identified never reuses anything).
+func LastVerifiedFiles(db *sql.DB, volumeUUID string) (map[string]CardReportFile, error) {
+	out := make(map[string]CardReportFile)
+	if volumeUUID == "" {
+		return out, nil
+	}
+	rows, err := db.Query(`
+SELECT f.card_path, f.size, f.hash, f.library_path, f.backup_path, f.state, r.started_at
+FROM card_report_files f JOIN card_reports r ON r.id = f.report_id
+WHERE r.volume_uuid = ?
+ORDER BY f.report_id`, volumeUUID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	latest := make(map[string]CardReportFile)
+	for rows.Next() {
+		var f CardReportFile
+		var size sql.NullInt64
+		var hash, lib, bak, state, at sql.NullString
+		if err := rows.Scan(&f.CardPath, &size, &hash, &lib, &bak, &state, &at); err != nil {
+			return nil, err
+		}
+		f.Size, f.Hash, f.LibraryPath, f.BackupPath, f.State, f.CheckedAt =
+			size.Int64, hash.String, lib.String, bak.String, state.String, at.String
+		latest[f.CardPath] = f // later reports overwrite earlier ones
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for k, f := range latest {
+		if f.State == "verified" && f.Hash != "" {
+			out[k] = f
+		}
+	}
+	return out, nil
 }
 
 // CardReport mirrors one card_reports row: the outcome of one end-to-end
@@ -310,6 +356,9 @@ type CardReport struct {
 // CardReportFile mirrors one card_report_files row: the verdict for one file
 // on the card.
 type CardReportFile struct {
+	// CheckedAt is when the check that produced this row started (RFC
+	// 3339). Filled only by LastVerifiedFiles; not stored per file.
+	CheckedAt   string
 	CardPath    string
 	Size        int64
 	Hash        string
@@ -409,23 +458,27 @@ type BackupRun struct {
 	Outcome     string
 	FilesCopied int
 	FilesFailed int
-	Error       string // human-readable (rclonerun.Explain), "" on success
+	// FilesKept counts library files that changed after they were backed
+	// up; the backup kept the earlier (camera) version. Not a failure.
+	FilesKept int
+	Error     string // human-readable (rclonerun.Explain), "" on success
 }
 
 // InsertBackupRun records one backup attempt.
 func InsertBackupRun(db *sql.DB, r BackupRun) error {
 	_, err := db.Exec(`
 INSERT INTO backup_runs
-    (started_at, finished_at, destination, outcome, files_copied, files_failed, error)
-VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		r.StartedAt, r.FinishedAt, r.Destination, r.Outcome, r.FilesCopied, r.FilesFailed, r.Error)
+    (started_at, finished_at, destination, outcome, files_copied, files_failed, files_kept, error)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.StartedAt, r.FinishedAt, r.Destination, r.Outcome, r.FilesCopied, r.FilesFailed, r.FilesKept, r.Error)
 	return err
 }
 
 // LastBackupRun returns the most recent backup attempt, or nil if none.
 func LastBackupRun(db *sql.DB) (*BackupRun, error) {
 	return scanBackupRun(db.QueryRow(`
-SELECT id, started_at, finished_at, destination, outcome, files_copied, files_failed, error
+SELECT id, started_at, finished_at, destination, outcome, files_copied, files_failed,
+       COALESCE(files_kept, 0), error
 FROM backup_runs ORDER BY id DESC LIMIT 1`))
 }
 
@@ -442,7 +495,7 @@ func scanBackupRun(row *sql.Row) (*BackupRun, error) {
 	var r BackupRun
 	var errText sql.NullString
 	err := row.Scan(&r.ID, &r.StartedAt, &r.FinishedAt, &r.Destination, &r.Outcome,
-		&r.FilesCopied, &r.FilesFailed, &errText)
+		&r.FilesCopied, &r.FilesFailed, &r.FilesKept, &errText)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

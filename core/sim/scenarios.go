@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thevedantmodi/framelog/core/backup"
 	"github.com/thevedantmodi/framelog/core/cardverify"
 	"github.com/thevedantmodi/framelog/core/db"
 	"github.com/thevedantmodi/framelog/core/hasher"
@@ -170,6 +171,9 @@ var scenarios = []scenario{
 		title: "Re-inserting a card that's already imported",
 		story: "You eject the card and put it back in. Nothing should be copied again.",
 		run: func(s *sim, c *check) error {
+			// Copies written in the same second a check starts can't be proven
+			// untouched since it and are re-hashed once; let a second pass.
+			time.Sleep(1100 * time.Millisecond)
 			if err := s.eject(); err != nil {
 				return err
 			}
@@ -183,6 +187,24 @@ var scenarios = []scenario{
 			c.expect(s.duplicatesParked() == 0, "files were copied again (%d parked as duplicates)", s.duplicatesParked())
 			c.expect(r.SafeToFormat, "card should still be safe to format")
 			c.expect(r.FilesExisting == 8 && r.FilesNew == 0, "want 0 new / 8 existing, got %d / %d", r.FilesNew, r.FilesExisting)
+			// Verify reuses the first check for the card side. The library and
+			// backup copies may have been written in the same second the first
+			// check began; if so they are re-hashed this once.
+			read := s.lastReadSummary()
+			c.note("verify: %s", read)
+			c.expect(strings.Contains(read, "8 files unchanged"), "want card side reused, got %q", read)
+
+			// The next time, nothing at all is re-read.
+			if err := s.eject(); err != nil {
+				return err
+			}
+			if _, _, err := s.insert(); err != nil {
+				return err
+			}
+			read = s.lastReadSummary()
+			c.note("verify again: %s", read)
+			c.expect(strings.HasPrefix(read, "read 0 B of ") && strings.Contains(read, "8 files unchanged"),
+				"second re-insert should re-read nothing, got %q", read)
 			return nil
 		},
 	},
@@ -209,6 +231,11 @@ var scenarios = []scenario{
 			c.expect(p != nil && len(p.New) == 2, "preview should find exactly the 2 new files")
 			c.expect(r.SafeToFormat && r.FilesTotal == 10, "want safe with 10 files, got safe=%v total=%d", r.SafeToFormat, r.FilesTotal)
 			c.expect(r.FilesNew == 2, "want 2 newly imported, got %d", r.FilesNew)
+			// Only the 2 new files are read in full; the 8 from before are reused.
+			read := s.lastReadSummary()
+			c.note("verify: %s", read)
+			c.expect(strings.Contains(read, "8 files unchanged") && !strings.HasPrefix(read, "read 0 B"),
+				"want only the 2 new files read, got %q", read)
 			return nil
 		},
 	},
@@ -320,6 +347,8 @@ var scenarios = []scenario{
 			}
 			c.expect(card["safe_to_format"] == false, "a corrupt library copy must block formatting")
 			c.expect(strings.Contains(problemsOf(card), "byte-for-byte"), "problem should name the mismatch: %s", problemsOf(card))
+			c.expect(strings.HasPrefix(s.lastReadSummary(), "full check:"),
+				"Verify Card Now must re-read everything, got %q", s.lastReadSummary())
 			c.note("problem: %s", problemsOf(card))
 
 			if err := os.WriteFile(lib, orig, 0o644); err != nil {
@@ -445,6 +474,65 @@ var scenarios = []scenario{
 			var n int
 			s.conn.QueryRow("SELECT COUNT(*) FROM photos WHERE original_filename = ?", filepath.Base(newest)).Scan(&n) //nolint:errcheck
 			c.expect(n == 1, "the photo should be in the library (rows = %d)", n)
+			return nil
+		},
+	},
+	{
+		id:    "app-edits-library-file",
+		title: "Another app rewrites a library photo",
+		story: "An editor saves metadata into an imported JPG, changing its bytes. The backup must keep the camera original and say so, not overwrite it.",
+		run: func(s *sim, c *check) error {
+			lib, err := s.libraryFile(".jpg")
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(s.originals, lib)
+			if err != nil {
+				return err
+			}
+			bak := filepath.Join(backup.DestDir(s.getBackupPath()), rel)
+			orig, err := os.ReadFile(lib)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(lib, append(append([]byte(nil), orig...), []byte("app-metadata")...), 0o644); err != nil {
+				return err
+			}
+			c.note("rewrote %s in the library", filepath.Base(lib))
+
+			m, err := s.command("backup_now")
+			if err != nil {
+				return err
+			}
+			c.expect(m["ok"] == true && m["outcome"] == "ok", "Retry Backup = %v (kept originals is not a failure)", m)
+			c.expect(m["files_kept"] == float64(1), "files_kept = %v, want 1", m["files_kept"])
+			got, _ := os.ReadFile(bak)
+			c.expect(string(got) == string(orig), "the backup copy was overwritten — the camera original is gone")
+
+			st, err := s.command("status")
+			if err != nil {
+				return err
+			}
+			b, _ := st["backup"].(map[string]any)
+			c.expect(b != nil && b["files_kept"] == float64(1) && b["pending"] == false,
+				"status backup = %v, want files_kept 1 and not pending", st["backup"])
+			c.note("menu bar shows: ⚠ 1 library file was changed by another app — the backup kept the original")
+
+			card, err := s.verifyViaSocket(c)
+			if err != nil {
+				return err
+			}
+			c.expect(card["safe_to_format"] == false && strings.Contains(problemsOf(card), "library cop"),
+				"the edited library copy must block formatting: %s", problemsOf(card))
+
+			if err := os.WriteFile(lib, orig, 0o644); err != nil {
+				return err
+			}
+			c.note("library file restored")
+			if m, err = s.command("backup_now"); err != nil {
+				return err
+			}
+			c.expect(m["outcome"] == "ok" && m["files_kept"] == float64(0), "after restoring: %v", m)
 			return nil
 		},
 	},

@@ -116,6 +116,21 @@ final class ReportingTests: XCTestCase {
             "⚠ Backup pending — not all photos are on the drive yet")
     }
 
+    func testBackupKeptOriginalsLine() {
+        var b = backup("ok", pending: false)
+        b.filesKept = 159
+        XCTAssertEqual(
+            backupProblemLine(b, configured: true),
+            "⚠ 159 library files were changed by another app — the backup kept the originals")
+        b.filesKept = 1
+        XCTAssertEqual(
+            backupProblemLine(b, configured: true),
+            "⚠ 1 library file was changed by another app — the backup kept the original")
+        XCTAssertNil(backupFailureNotification(b), "kept originals is not a failure")
+        XCTAssertEqual(BackupInfo(json: ["last_outcome": "ok", "files_kept": 3])?.filesKept, 3)
+        XCTAssertEqual(BackupInfo(json: ["last_outcome": "ok"])?.filesKept, 0, "older daemon")
+    }
+
     func testBackupFailureNotification() {
         XCTAssertNil(backupFailureNotification(backup("ok", pending: false)))
         let n = backupFailureNotification(backup("failed", pending: true, error: "Backup drive is full"))

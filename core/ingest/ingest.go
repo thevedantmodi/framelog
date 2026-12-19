@@ -648,14 +648,24 @@ func (p *Pipeline) runBackup(backupPath string) db.BackupRun {
 		p.Logger.Log(logging.PrefixBackup, "backup drive not found, skipped — will retry on next ingest")
 		return run
 	}
+	var kept []string
 	if res != nil {
 		run.FilesCopied = res.Copied
-		run.FilesFailed = len(res.FailedObjects())
+		kept = res.KeptObjects()
+		run.FilesKept = len(kept)
+		run.FilesFailed = len(res.WithoutKept().FailedObjects())
+		if res.OnlyKept() {
+			// rclone exits non-zero for --immutable conflicts, but the
+			// backup did its job: every new file is there and the earlier
+			// versions were protected.
+			err = nil
+		}
 	}
+	p.logKept(kept)
 	if err != nil || run.FilesFailed > 0 {
 		var r rclonerun.Result
 		if res != nil {
-			r = *res
+			r = res.WithoutKept()
 		}
 		run.Outcome = db.BackupFailed
 		run.Error = rclonerun.Explain(r, err)
@@ -679,6 +689,24 @@ func (p *Pipeline) runBackup(backupPath string) db.BackupRun {
 	p.Logger.Log(logging.PrefixBackup,
 		fmt.Sprintf("synced %d new files to %s", run.FilesCopied, backupPath))
 	return run
+}
+
+// logKept reports library files the backup refused to overwrite because
+// they changed after being backed up (--immutable). Usually an app saved
+// metadata into the file; the backup still holds the camera original.
+func (p *Pipeline) logKept(kept []string) {
+	if len(kept) == 0 {
+		return
+	}
+	p.Logger.Log(logging.PrefixBackup, fmt.Sprintf(
+		"WARN %d library file(s) changed since they were backed up — the backup kept the originals:", len(kept)))
+	for i, obj := range kept {
+		if i == maxLoggedBackupFailures {
+			p.Logger.Log(logging.PrefixBackup, fmt.Sprintf("  … and %d more", len(kept)-maxLoggedBackupFailures))
+			break
+		}
+		p.Logger.Log(logging.PrefixBackup, "  changed in library: "+obj)
+	}
 }
 
 func quickHashOrEmpty(path string) string {

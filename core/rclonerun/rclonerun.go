@@ -39,6 +39,81 @@ type Result struct {
 	Errors []FileError
 }
 
+// immutableMsg is rclone's error for --immutable when a file already on the
+// destination differs from the source: the destination copy was kept.
+const immutableMsg = "immutable file modified"
+
+// sameContentMsg is logged under --immutable when source and destination
+// have the same size and hash but different modification times: rclone may
+// not fix the time, so it also reports the file as "immutable file modified".
+// The content is identical, so such a file is neither kept nor failed.
+const sameContentMsg = "Timestamp mismatch between immutable objects"
+
+// sameContent returns the objects rclone found byte-identical but for their
+// modification time.
+func (r Result) sameContent() map[string]bool {
+	out := make(map[string]bool)
+	for _, e := range r.Errors {
+		if e.Object != "" && strings.Contains(e.Msg, sameContentMsg) {
+			out[e.Object] = true
+		}
+	}
+	return out
+}
+
+// isImmutable reports whether e is an --immutable conflict (content kept or
+// timestamp-only) rather than a real failure.
+func isImmutable(e FileError) bool {
+	return strings.Contains(e.Msg, immutableMsg) || strings.Contains(e.Msg, sameContentMsg)
+}
+
+// KeptObjects returns the distinct objects rclone refused to overwrite under
+// --immutable because the source's content changed since it was first
+// copied. These are not failures: the destination still holds the earlier
+// version. Files differing only in modification time are not included.
+func (r Result) KeptObjects() []string {
+	same := r.sameContent()
+	seen := make(map[string]bool)
+	var out []string
+	for _, e := range r.Errors {
+		if e.Object == "" || seen[e.Object] || same[e.Object] || !strings.Contains(e.Msg, immutableMsg) {
+			continue
+		}
+		seen[e.Object] = true
+		out = append(out, e.Object)
+	}
+	return out
+}
+
+// OnlyKept reports whether every per-file error is an --immutable conflict
+// (so a non-zero rclone exit means "kept originals" or "timestamps only",
+// not "failed"). Summary lines without an object are ignored.
+func (r Result) OnlyKept() bool {
+	any := false
+	for _, e := range r.Errors {
+		if e.Object == "" {
+			continue
+		}
+		if !isImmutable(e) {
+			return false
+		}
+		any = true
+	}
+	return any
+}
+
+// WithoutKept returns r with the --immutable conflicts removed, leaving only
+// real failures for FailedObjects and Explain.
+func (r Result) WithoutKept() Result {
+	out := Result{Copied: r.Copied}
+	for _, e := range r.Errors {
+		if !isImmutable(e) {
+			out.Errors = append(out.Errors, e)
+		}
+	}
+	return out
+}
+
 // FailedObjects returns the distinct objects that had at least one error,
 // in first-seen order. Errors without an object (e.g. "Attempt 1/3 failed
 // with 2 errors") are summary lines and are left out.

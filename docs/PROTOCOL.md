@@ -71,7 +71,8 @@ CREATE TABLE IF NOT EXISTS backup_runs (
     destination   TEXT,     -- backup root; copies live in <destination>/originals/
     outcome       TEXT,     -- ok | failed | drive_missing | rclone_missing
     files_copied  INTEGER,
-    files_failed  INTEGER,  -- distinct files rclone reported errors for
+    files_failed  INTEGER,  -- distinct files rclone reported errors for (not counting files_kept)
+    files_kept    INTEGER,  -- library files changed since backed up; backup kept the earlier version
     error         TEXT      -- human-readable explanation, "" on success
 );
 ```
@@ -197,7 +198,7 @@ Pause state is in-memory only — it resets to unpaused on every daemon restart
               "current_file": "DSC00120.ARW", "started_at": "2026-11-07T18:03:11Z"},
  "backup": {"pending": false, "last_outcome": "ok", "last_error": "",
             "last_run_at": "2026-11-07T18:01:40Z", "last_success_at": "2026-11-07T18:01:40Z",
-            "files_copied": 412, "files_failed": 0},
+            "files_copied": 412, "files_failed": 0, "files_kept": 0},
  "last_card": {"id": 12, "volume_name": "Untitled", "volume_uuid": "0E1D2C3B-…",
                "started_at": "2026-11-07T17:58:02Z", "finished_at": "2026-11-07T18:09:30Z",
                "safe_to_format": true, "files_total": 412, "bytes_total": 23400000000,
@@ -208,7 +209,7 @@ Pause state is in-memory only — it resets to unpaused on every daemon restart
                "report_path": "/Users/me/Photos/reports/20261107_175802_Untitled.txt"}}
 {"protocol_version": 1, "ok": true, "card": { …same shape as last_card… }}
 {"protocol_version": 1, "ok": true, "outcome": "failed", "files_copied": 10,
- "files_failed": 2, "backup_error": "Backup drive is full"}
+ "files_failed": 2, "files_kept": 0, "backup_error": "Backup drive is full"}
 {"protocol_version": 1, "ok": true}
 {"protocol_version": 1, "ok": true, "paused": true}
 {"protocol_version": 1, "ok": false, "error": "ingest_already_running"}
@@ -252,6 +253,12 @@ which is what an older daemon sends):
 - `backup` — the most recent `backup_runs` row plus `pending` (see "Automatic backup
   retry" above; always `false` when no backup is configured, and `false` on an empty
   library). `last_error` is a plain sentence ("Backup drive is full"), not rclone output.
+  `files_kept` (absent from older daemons = 0) counts library files that changed after
+  they were backed up — typically an editor saving metadata into a JPG. The backup is
+  `--immutable`, so it kept the earlier (camera) version; with `last_outcome: "ok"` this is
+  a warning, not a failure, and does not make the backup pending. The menu shows
+  "⚠ N library files were changed by another app — the backup kept the originals";
+  `framelog.log` lists them (`changed in library: <path>`).
 - `last_card` — the newest `card_reports` row. Absent until the first card has been
   verified. `problems` is always an array.
 
@@ -415,8 +422,14 @@ Frontend tails this file for the log viewer. No bare `print()` anywhere in the c
   XMP; Lightroom owns those tags via its own writes. Not registered in `core/xmp`.
 - **`gitops` uses the `git` CLI**, not `go-git`. Matches tested Python behaviour; the
   injectable-path pattern makes it testable without a real git on PATH in CI.
-- **Backup uses `rclone copy`**, not `rclone sync`. A bad delete on the source must never
-  propagate to the backup.
+- **Backup uses `rclone copy --immutable`**, not `rclone sync`. A bad delete on the source
+  must never propagate to the backup, and neither must a rewrite: once a file is on the
+  backup it is never overwritten. If an app rewrites a library file, rclone refuses that
+  file (non-zero exit, "immutable file modified"); the backup still counts as `ok` when
+  those are the only errors, with the files counted in `backup_runs.files_kept`. A file
+  whose bytes still match the backup but whose modification time moved (touched,
+  restored) is reported by rclone as "Timestamp mismatch between immutable objects"; it
+  is neither kept nor failed, since the backup already holds the same content.
 - **`outgestwatcher` watches only the top-level `processed/` directory**, never
   subdirectories. `YYYY/MM/` folders created by a prior outgest run must not trigger a
   re-scan of already-organised files.
@@ -440,7 +453,8 @@ Frontend tails this file for the log viewer. No bare `print()` anywhere in the c
 
 After every automatic card run (copy → ingest → backup) the SD card watcher re-reads
 the card and proves every file made it, then records a verdict. `verify_card` runs the
-same check on demand. Implemented in `core/cardverify`.
+same check on demand, always in full (see "Full vs. incremental" below). Implemented in
+`core/cardverify`.
 
 **What is checked.** Every non-hidden file under `DCIM/` and `PRIVATE/M4ROOT/CLIP/` is
 inventoried (hidden `._*` / `.DS_Store` / `.Trashes` are Mac-created and skipped; other
@@ -459,6 +473,27 @@ re-hash the library file it points at; when a backup is configured and mounted, 
 `<backup>/originals/<same relative path>`. Size is compared first, so truncation is
 caught without a full read. Because `photos` is keyed by content hash, a file counts no
 matter which import put it there (this session, an earlier insert, another card).
+
+**Full vs. incremental.** `verify_card` (the menu's Verify Card Now / Again) is always
+a **full** check: every card file and every library/backup copy is read and hashed. The
+automatic check after a card run is **incremental**: a media file is not re-read when
+the most recent `card_report_files` row for the same `volume_uuid` and `card_path` is
+`verified`, its `size` is unchanged, that row's hash still has a `photos` row, and the
+card file's quick fingerprint (§11) equals that row's `quick_hash`. Its library and
+backup copies are then checked by size only, provided they are at the same path the
+earlier row proved (`library_path` / `backup_path`) and were not written to since that
+check began: both the copy's modification time and its status-change time (ctime) must
+be before the earlier check's `card_reports.started_at`. ctime catches edits by apps that
+restore the old modification time or save by swapping in a new file; a copy written in
+the same second the earlier check began is re-hashed once. A copy failing any of this
+(moved, edited, backup unplugged or not set up last time) is hashed in full. Anything
+else — a new file, a changed size or fingerprint, a path whose last check failed, an
+empty volume UUID, a `photos` row without `quick_hash` — gets the full check. Trade-off:
+corruption that changes neither size nor timestamps (bit rot, a failing disk) is only
+caught by the next full check; so is a same-size edit on a backup volume whose
+filesystem reports no real ctime (exFAT). The receipt notes how many files were confirmed this way, and
+`framelog.log` logs how much data was read (`read X of Y — N files unchanged …` or
+`full check: read X`).
 
 **File states** (`card_report_files.state`): `verified` · `not_in_library` ·
 `library_missing` · `library_mismatch` · `backup_missing` · `backup_mismatch` ·

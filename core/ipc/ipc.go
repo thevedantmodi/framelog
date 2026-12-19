@@ -138,6 +138,9 @@ type BackupSummary struct {
 	LastSuccessAt string `json:"last_success_at"`
 	FilesCopied   int    `json:"files_copied"`
 	FilesFailed   int    `json:"files_failed"`
+	// FilesKept: library files changed by another app after they were
+	// backed up; the backup kept the earlier version (PROTOCOL.md §3).
+	FilesKept int `json:"files_kept"`
 }
 
 // CardSummary is a card verification report on the wire ("last_card" in
@@ -351,6 +354,7 @@ type backupNowOKResp struct {
 	Outcome         string `json:"outcome"`
 	FilesCopied     int    `json:"files_copied"`
 	FilesFailed     int    `json:"files_failed"`
+	FilesKept       int    `json:"files_kept"`
 	Error           string `json:"backup_error"`
 }
 
@@ -546,7 +550,7 @@ func (s *Server) handleConn(conn net.Conn) {
 			return
 		}
 		s.writeResp(conn, backupNowOKResp{ProtocolVersion: 1, OK: true, Outcome: run.Outcome,
-			FilesCopied: run.FilesCopied, FilesFailed: run.FilesFailed, Error: run.Error})
+			FilesCopied: run.FilesCopied, FilesFailed: run.FilesFailed, FilesKept: run.FilesKept, Error: run.Error})
 
 	case "pause":
 		if s.Pause == nil {

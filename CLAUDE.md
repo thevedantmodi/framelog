@@ -178,8 +178,13 @@ than `t.TempDir()` (which produces long paths under the test cache). See
 
 ## Things that look wrong but are intentional
 
-- `backup.Sync` calls `rclone copy`, not `rclone sync`. Deliberate: a bad
-  delete on the source must never propagate to the backup.
+- `backup.Sync` calls `rclone copy --immutable`, not `rclone sync`.
+  Deliberate: a bad delete on the source must never propagate to the
+  backup, and neither may a rewrite — apps that save metadata into JPGs
+  rewrote 159 library originals once, and a plain copy then replaced the
+  backup's camera originals too. Immutable conflicts are counted as
+  `files_kept` (a warning), not failures, so they don't trigger the
+  pending-backup retry loop.
 - `outgestwatcher` watches only the top-level `processed/` directory, never
   subdirectories. Deliberate: `YYYY/MM/` folders created by a prior outgest run
   must not trigger a re-scan of already-organised files.
@@ -219,11 +224,16 @@ than `t.TempDir()` (which produces long paths under the test cache). See
   the wire JSON `"error"` field exactly (`"ingest_already_running"` /
   `"outgest_already_running"`). The IPC handler uses `err.Error()` directly as
   the JSON value — no mapping table.
-- Card verification re-reads every file on the card and re-hashes the
-  library and backup copies instead of trusting rclone's exit code, the
-  inbox copy, or the catalog. Deliberate: the whole point is a verdict the
-  user can format on. It looks files up by content hash, so it is
-  indifferent to how a file reached the library. See PROTOCOL.md §10.
+- Card verification re-reads card files and re-hashes the library and
+  backup copies instead of trusting rclone's exit code, the inbox copy, or
+  the catalog. Deliberate: the whole point is a verdict the user can format
+  on. It looks files up by content hash, so it is indifferent to how a file
+  reached the library. The manual `verify_card` is always full; the
+  automatic check after a card run skips files the last check of the same
+  card verified (same path, size and quick fingerprint) and size-checks
+  their copies, unless a copy's mtime or ctime moved since that check (an
+  app edited it) — re-reading an 80 GB card for 7 GB of new shots took 11
+  minutes. See PROTOCOL.md §10 "Full vs. incremental".
 - A configured-but-unplugged backup drive makes the card verdict "don't
   format", while no backup configured at all is only a note. Deliberate:
   a configured backup means the user asked for two copies, and only one is

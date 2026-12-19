@@ -42,12 +42,13 @@ const fakePmset = `echo "Now drawing from 'Battery Power'"`
 // fakeRclone takes the backup drive's path and the backup-full marker path.
 const fakeRcloneTmpl = `
 src="$2"; dst="$3"; shift 3
-list=""; ignore_existing=""; includes=""
+list=""; ignore_existing=""; includes=""; immutable=""; conflicts=$(mktemp)
 while [ $# -gt 0 ]; do
   case "$1" in
     --files-from-raw) list="$2"; shift ;;
     --include) includes="$includes $(printf %%s "$2" | sed 's/^\*//' | tr '[:upper:]' '[:lower:]')"; shift ;;
     --ignore-existing) ignore_existing=1 ;;
+    --immutable) immutable=1 ;;
   esac
   shift
 done
@@ -67,6 +68,11 @@ copy_one() {
   if [ -e "$to" ]; then
     [ -n "$ignore_existing" ] && return
     cmp -s "$from" "$to" && return
+    if [ -n "$immutable" ]; then
+      printf '{"level":"error","msg":"Source and destination exist but do not match: immutable file modified","object":"%%s"}\n' "$rel" >&2
+      echo x >> "$conflicts"
+      return
+    fi
   fi
   mkdir -p "$(dirname "$to")"
   cp "$from" "$to"
@@ -86,6 +92,9 @@ else
     wanted "$rel" && copy_one "$rel"
   done
 fi
+# Like rclone: non-retryable errors (here only --immutable conflicts) exit 6.
+if [ -s "$conflicts" ]; then rm -f "$conflicts"; exit 6; fi
+rm -f "$conflicts"
 exit 0
 `
 

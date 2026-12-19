@@ -21,6 +21,10 @@ type fixture struct {
 	originals string
 	backup    string
 	conn      *sql.DB
+	// quickHashes records each import's quick fingerprint, as a real
+	// import does. Off by default so the preview tests can exercise rows
+	// from before quick hashes existed (and the backfill).
+	quickHashes bool
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -79,8 +83,15 @@ func (f *fixture) imported(rel, content, libRel, importedAt string) string {
 	f.write(lib, content)
 	f.write(filepath.Join(backup.DestDir(f.backup), libRel), content)
 	model := "ILCE-7CM2"
+	qh := ""
+	if f.quickHashes {
+		if qh, err = hasher.QuickHash(cardPath); err != nil {
+			f.t.Fatal(err)
+		}
+	}
 	if err := db.InsertPhoto(f.conn, db.Photo{Hash: h, ImportedPath: lib,
-		ImportTimestamp: importedAt, CaptureDate: "2026:11:06 18:00:00", CameraModel: &model}); err != nil {
+		ImportTimestamp: importedAt, CaptureDate: "2026:11:06 18:00:00", CameraModel: &model,
+		QuickHash: qh}); err != nil {
 		f.t.Fatal(err)
 	}
 	return lib
