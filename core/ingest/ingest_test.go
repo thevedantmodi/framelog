@@ -1211,3 +1211,28 @@ func TestRunBackup_EditedLibraryFileIsKeptNotFailed(t *testing.T) {
 		t.Errorf("kept originals logged as a failure:\n%s", joined)
 	}
 }
+
+// TestRunBackup_LogsDateOnlyMismatches: files rclone re-read only because
+// their dates differ are harmless but slow, so the log must say how many.
+func TestRunBackup_LogsDateOnlyMismatches(t *testing.T) {
+	p, _, logPath := newPipeline(t, fakeExiftoolScript(testModel, testDate, testLat, testLon))
+	p.RclonePath = filepath.Join(t.TempDir(), "rclone")
+	p.BackupPath = t.TempDir()
+	body := "#!/bin/sh\ncat >&2 <<'EOF2'\n" +
+		`{"level":"error","msg":"Timestamp mismatch between immutable objects","object":"a.arw"}` + "\n" +
+		`{"level":"error","msg":"Source and destination exist but do not match: immutable file modified","object":"a.arw"}` + "\nEOF2\nexit 6\n"
+	if err := os.WriteFile(p.RclonePath, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := p.RunBackup()
+	if err != nil {
+		t.Fatalf("RunBackup: %v", err)
+	}
+	if run.Outcome != db.BackupOK || run.FilesKept != 0 || run.FilesFailed != 0 {
+		t.Errorf("run = %+v, want ok with nothing kept or failed", run)
+	}
+	if joined := strings.Join(readLines(t, logPath), "\n"); !strings.Contains(joined, "1 file(s) differ from the backup only in date") {
+		t.Errorf("log missing date-only count:\n%s", joined)
+	}
+}

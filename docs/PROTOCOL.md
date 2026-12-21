@@ -440,7 +440,13 @@ Frontend tails this file for the log viewer. No bare `print()` anywhere in the c
   those are the only errors, with the files counted in `backup_runs.files_kept`. A file
   whose bytes still match the backup but whose modification time moved (touched,
   restored) is reported by rclone as "Timestamp mismatch between immutable objects"; it
-  is neither kept nor failed, since the backup already holds the same content.
+  is neither kept nor failed, since the backup already holds the same content. Such files
+  are counted in the log only.
+- **Backup passes `--modify-window 1s`.** exFAT stores times in 10 ms steps, so nearly
+  every file on an exFAT backup differed from the library by a few milliseconds. rclone
+  then hashed both copies in full, and `--immutable` kept it from correcting the time, so
+  every backup re-read the whole library. Dates within 1 s now count as equal; a rewrite
+  moves the date further than that and is still detected.
 - **`outgestwatcher` watches only the top-level `processed/` directory**, never
   subdirectories. `YYYY/MM/` folders created by a prior outgest run must not trigger a
   re-scan of already-organised files.

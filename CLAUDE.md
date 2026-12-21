@@ -184,7 +184,8 @@ than `t.TempDir()` (which produces long paths under the test cache). See
   rewrote 159 library originals once, and a plain copy then replaced the
   backup's camera originals too. Immutable conflicts are counted as
   `files_kept` (a warning), not failures, so they don't trigger the
-  pending-backup retry loop.
+  pending-backup retry loop. `--modify-window 1s` must stay: exFAT rounds
+  file times, and without it every backup re-hashes the whole library.
 - `outgestwatcher` watches only the top-level `processed/` directory, never
   subdirectories. Deliberate: `YYYY/MM/` folders created by a prior outgest run
   must not trigger a re-scan of already-organised files.

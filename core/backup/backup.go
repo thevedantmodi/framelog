@@ -60,6 +60,13 @@ func DestDir(backupPath string) string {
 	return filepath.Join(backupPath, "originals")
 }
 
+// ModifyWindow is how far apart two modification times may be and still count
+// as equal. exFAT stores times in 10 ms steps and APFS in nanoseconds, so
+// without a tolerance nearly every file on an exFAT backup looks modified.
+// rclone then hashes both copies in full, and --immutable stops it from
+// correcting the time, so the whole library was re-read on every backup.
+const ModifyWindow = "1s"
+
 // Sync copies originalsPath into backupPath/originals/ using rclone copy.
 // Returns (false, nil) without invoking rclone when backupPath does not exist
 // or is not a directory — an unmounted backup drive is expected, not an error.
@@ -98,6 +105,8 @@ func SyncDetailed(rclonePath, originalsPath, backupPath string, onCopy func(file
 	// app rewrote a library file after it was backed up (e.g. saving
 	// metadata into a JPG), the backup keeps the camera original and rclone
 	// reports the file instead (rclonerun.Result.KeptObjects).
-	res, err := rclonerun.Run(rclonePath, []string{"copy", originalsPath, DestDir(backupPath), "--immutable"}, onCopy)
+	// --modify-window: see ModifyWindow.
+	res, err := rclonerun.Run(rclonePath, []string{"copy", originalsPath, DestDir(backupPath),
+		"--immutable", "--modify-window", ModifyWindow}, onCopy)
 	return &res, err
 }
