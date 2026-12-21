@@ -662,6 +662,12 @@ func (p *Pipeline) runBackup(backupPath string) db.BackupRun {
 		}
 	}
 	p.logKept(kept)
+	if res != nil {
+		if n := res.TimestampOnly(); n > 0 {
+			p.Logger.Log(logging.PrefixBackup, fmt.Sprintf(
+				"%d file(s) differ from the backup only in date — rclone re-read them in full, which slows the backup", n))
+		}
+	}
 	if err != nil || run.FilesFailed > 0 {
 		var r rclonerun.Result
 		if res != nil {

@@ -61,6 +61,11 @@ func (r Result) sameContent() map[string]bool {
 	return out
 }
 
+// TimestampOnly counts the files that matched the destination except for
+// their modification time. They are harmless, but rclone had to read both
+// copies in full to find out, so a large count explains a slow backup.
+func (r Result) TimestampOnly() int { return len(r.sameContent()) }
+
 // isImmutable reports whether e is an --immutable conflict (content kept or
 // timestamp-only) rather than a real failure.
 func isImmutable(e FileError) bool {

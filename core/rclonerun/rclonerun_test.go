@@ -221,6 +221,9 @@ func TestRun_TimestampOnlyIsNeitherKeptNorFailed(t *testing.T) {
 EOF2
 exit 6`)
 	res, _ := Run(rclone, []string{"copy", "src", "dst", "--immutable"}, nil)
+	if got := res.TimestampOnly(); got != 1 {
+		t.Errorf("TimestampOnly = %d, want 1", got)
+	}
 	if got := res.KeptObjects(); len(got) != 1 || got[0] != "edit.jpg" {
 		t.Errorf("KeptObjects = %v, want [edit.jpg]", got)
 	}

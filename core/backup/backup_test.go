@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // writeFakeBin creates dir/<name> as an executable shell script running body.
@@ -66,7 +67,8 @@ func TestSync_Success(t *testing.T) {
 		t.Fatalf("rclone args file not written: %v", err)
 	}
 	got := strings.TrimSpace(string(raw))
-	wantParts := []string{"copy", originals, filepath.Join(backupPath, "originals")}
+	wantParts := []string{"copy", originals, filepath.Join(backupPath, "originals"),
+		"--immutable", "--modify-window " + ModifyWindow}
 	for _, part := range wantParts {
 		if !strings.Contains(got, part) {
 			t.Errorf("rclone args %q does not contain %q", got, part)
@@ -124,5 +126,49 @@ func TestFindRclone_NotFound(t *testing.T) {
 	_, err := FindRclone()
 	if err == nil {
 		t.Fatal("FindRclone returned nil error when binary absent")
+	}
+}
+
+// TestSyncDetailed_RealRcloneDates runs the installed rclone (skipped without
+// one) against a backup whose dates were rounded the way exFAT rounds them:
+// those files must match on date alone, while a same-size rewrite with a
+// clearly different date must still be reported and never overwritten.
+func TestSyncDetailed_RealRcloneDates(t *testing.T) {
+	rclone, err := FindRclone()
+	if err != nil {
+		t.Skip("rclone not installed")
+	}
+	originals, backupPath := t.TempDir(), t.TempDir()
+	dest := DestDir(backupPath)
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	write := func(path, body string, mtime time.Time) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(originals, "rounded.arw"), "same", base.Add(8098509*time.Nanosecond))
+	write(filepath.Join(dest, "rounded.arw"), "same", base)
+	write(filepath.Join(originals, "edited.jpg"), "new!", base.Add(time.Hour))
+	write(filepath.Join(dest, "edited.jpg"), "orig", base)
+
+	res, _ := SyncDetailed(rclone, originals, backupPath, nil)
+	if res == nil {
+		t.Fatal("nil Result")
+	}
+	if n := res.TimestampOnly(); n != 0 {
+		t.Errorf("TimestampOnly = %d, want 0: exFAT rounding must not force a re-read", n)
+	}
+	if kept := res.KeptObjects(); len(kept) != 1 || kept[0] != "edited.jpg" {
+		t.Errorf("KeptObjects = %v, want [edited.jpg]", kept)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dest, "edited.jpg")); string(got) != "orig" {
+		t.Errorf("backup copy overwritten: %q", got)
 	}
 }
