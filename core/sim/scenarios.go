@@ -560,6 +560,63 @@ var scenarios = []scenario{
 			return nil
 		},
 	},
+	{
+		id:              "interrupted-import",
+		title:           "The card is pulled out mid-copy",
+		story:           "The card comes out half-way through the second of three new photos, and a cut-off copy of the third is lying in inbox/. Then the card goes back in.",
+		needsFakeRclone: true,
+		run: func(s *sim, c *check) error {
+			if err := s.eject(); err != nil {
+				return err
+			}
+			before, err := db.PhotoCount(s.conn)
+			if err != nil {
+				return err
+			}
+			first := s.nextShot
+			for i := 0; i < 3; i++ {
+				if err := s.shoot("ARW"); err != nil {
+					return err
+				}
+			}
+			if err := os.WriteFile(s.pullMarker, nil, 0o644); err != nil {
+				return err
+			}
+			_, r, err := s.insert()
+			if err != nil {
+				return err
+			}
+			describeReport(c, r)
+			c.expect(!r.SafeToFormat, "a card that was pulled out must NOT be safe to format")
+			c.expect(strings.Contains(problemsText(r), "removed"), "problem should say the card was removed: %s", problemsText(r))
+			n, _ := db.PhotoCount(s.conn)
+			c.expect(n == before+1, "only the photo copied in full should be imported, got %d", n-before)
+
+			// What a killed copy or a power cut can leave behind.
+			third := fmt.Sprintf("100MSDCF/DSC%05d.ARW", first+2)
+			whole, err := os.ReadFile(filepath.Join(s.cardPath(), "DCIM", third))
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(s.inbox, third), whole[:len(whole)/2], 0o644); err != nil {
+				return err
+			}
+			time.Sleep(500 * time.Millisecond) // let the watcher notice the card is gone
+			c.note("card put back in, with half of %s in inbox/", filepath.Base(third))
+			p, r, err := s.insert()
+			if err != nil {
+				return err
+			}
+			describePreview(c, p)
+			describeReport(c, r)
+			c.expect(p != nil && len(p.New) == 2, "preview should find the 2 photos still missing")
+			c.expect(r.SafeToFormat, "should be safe once every photo is really there: %s", problemsText(r))
+			n, _ = db.PhotoCount(s.conn)
+			c.expect(n == before+3, "want exactly 3 more photos in the catalog, got %d", n-before)
+			c.expect(s.inboxLeftovers() == 0, "%d file(s) left in inbox/", s.inboxLeftovers())
+			return nil
+		},
+	},
 }
 
 // IDs lists every scenario ID in run order.

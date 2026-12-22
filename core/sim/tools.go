@@ -18,7 +18,9 @@ import (
 //             --files-from-raw, --include, --ignore-existing) and logs each
 //             copy as rclone's JSON log line. If the "backup-full" marker
 //             file exists, copies to the backup drive fail with rclone's
-//             "no space left on device" error.
+//             "no space left on device" error. If the "pull-card" marker
+//             exists, the card leaves the reader half-way through the second
+//             file copied from it.
 //   pmset     reports battery power, so nothing is pushed.
 
 const fakeDiskutil = `
@@ -39,9 +41,10 @@ const fakeExiftool = `echo '[{"Model":"ILCE-7CM2","DateTimeOriginal":"2026:11:06
 
 const fakePmset = `echo "Now drawing from 'Battery Power'"`
 
-// fakeRclone takes the backup drive's path and the backup-full marker path.
+// fakeRclone takes the backup drive's path, the backup-full marker path, the
+// pull-card marker path, and where the card is mounted and ejected to.
 const fakeRcloneTmpl = `
-src="$2"; dst="$3"; shift 3
+src="$2"; dst="$3"; copied=""; shift 3
 list=""; ignore_existing=""; includes=""; immutable=""; conflicts=$(mktemp)
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -75,7 +78,18 @@ copy_one() {
     fi
   fi
   mkdir -p "$(dirname "$to")"
+  if [ -n "$copied" ] && [ -e "%[3]s" ]; then
+    case "$src" in
+      "%[4]s"/*)
+        head -c 50000 "$from" > "$to.0badcafe.partial"
+        rm -f "%[3]s" "$to.0badcafe.partial"
+        mv "%[4]s" "%[5]s"
+        printf '{"level":"error","msg":"Failed to copy: read: input/output error","object":"%%s"}\n' "$rel" >&2
+        exit 1 ;;
+    esac
+  fi
   cp "$from" "$to"
+  copied=1
   printf '{"level":"info","msg":"Copied (new)","object":"%%s"}\n' "$rel" >&2
 }
 wanted() {
@@ -108,7 +122,7 @@ func writeScript(dir, name, body string) (string, error) {
 	return p, os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755)
 }
 
-func writeFakeTools(binDir, backupDir, fullMarker string) (tools, error) {
+func writeFakeTools(binDir, backupDir, fullMarker, pullMarker, mounted, ejected string) (tools, error) {
 	var t tools
 	var err error
 	if t.diskutil, err = writeScript(binDir, "diskutil", fakeDiskutil); err != nil {
@@ -120,6 +134,6 @@ func writeFakeTools(binDir, backupDir, fullMarker string) (tools, error) {
 	if t.pmset, err = writeScript(binDir, "pmset", fakePmset); err != nil {
 		return t, err
 	}
-	t.rclone, err = writeScript(binDir, "rclone", fmt.Sprintf(fakeRcloneTmpl, backupDir, fullMarker))
+	t.rclone, err = writeScript(binDir, "rclone", fmt.Sprintf(fakeRcloneTmpl, backupDir, fullMarker, pullMarker, mounted, ejected))
 	return t, err
 }
