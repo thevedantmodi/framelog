@@ -1,16 +1,17 @@
-name: Release on merge
+name: Version on merge
 
 # Every merge to main is checked for a releasable PR (scripts/next-version.sh:
-# fix/perf = patch, feat = minor). If there is one: test, bump VERSION, tag,
-# then build and publish by calling release.yml.
+# fix/perf = patch, feat = minor). If there is one: test, bump VERSION and tag.
 #
-# release.yml is called directly because a tag pushed with GITHUB_TOKEN does
-# not trigger other workflows. For the same reason the bump commit pushed
-# here cannot start this workflow again.
+# It stops there. Building and publishing is `make publish` on a Mac, or the
+# "Release" workflow (release.yml) started by hand when no Mac is around.
+#
+# The bump commit is pushed with GITHUB_TOKEN, so it cannot start this
+# workflow again.
 on:
   push:
     branches: [main]
-  workflow_dispatch: # release what is waiting, e.g. after removing no-release
+  workflow_dispatch: # version what is waiting, e.g. after removing no-release
 
 permissions:
   contents: read
@@ -67,18 +68,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # push the version commit and tag
-    outputs:
-      tag: ${{ steps.push.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Bump VERSION and tag
-        id: push
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          # Only ever release the exact commit that was tested. If main has
+          # Only ever tag the exact commit that was tested. If main has
           # moved, the newer merge's own run releases this PR as well.
           if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
             echo "main has moved on - leaving the release to the newer run"
@@ -90,15 +88,4 @@ jobs:
           git commit -m "Bump version to $VERSION" VERSION
           git tag "v$VERSION"
           git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-
-  release:
-    needs: tag
-    if: needs.tag.outputs.tag != ''
-    permissions:
-      contents: write
-    uses: ./.github/workflows/release.yml
-    with:
-      tag: ${{ needs.tag.outputs.tag }}
-    secrets:
-      TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+          echo "v$VERSION is tagged, not published. Run \`make publish\` on your Mac, or start the Release workflow." >> "$GITHUB_STEP_SUMMARY"

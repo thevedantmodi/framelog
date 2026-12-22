@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Build and publish the newest version tag from this Mac, for when GitHub's
-# release build is slow or down. Run it with `make publish`.
+# Build and publish the newest version tag from this Mac. This is the normal way
+# to release: run `make publish` after merging. (Away from the Mac, start
+# release.yml on GitHub instead.)
 #
 #   DRY_RUN=1 make publish    test and build only; change nothing on GitHub
 #
 # It never picks a version: merging a PR (auto-release.yml) or `make bump` does
-# that and pushes the tag. Only the build and publish steps of release.yml run
+# that and pushes the tag. If GitHub is still doing so, this waits for it. Only the build and publish steps of release.yml run
 # here. Keep the two in step.
 #
 # Safe to run again: if the GitHub release exists, only the tap is checked.
@@ -26,6 +27,23 @@ for r in "$REPO" "$TAP"; do
 	[ "$(gh api "repos/$r" --jq .permissions.push)" = true ] ||
 		die "gh can't push to $r (try: gh auth login)"
 done
+
+# Right after a merge GitHub is still testing and tagging the new version.
+# Publishing now would find only the version before it.
+versioning() {
+	gh api "repos/$REPO/actions/workflows/auto-release.yml/runs?branch=main&per_page=20" \
+		--jq '[.workflow_runs[] | select(.status != "completed")] | length'
+}
+n=$(versioning)
+if [ "$n" != 0 ]; then
+	say "Waiting for GitHub to tag the version you just merged"
+	for _ in $(seq 60); do
+		sleep 10
+		n=$(versioning)
+		[ "$n" != 0 ] || break
+	done
+	[ "$n" = 0 ] || die "GitHub is still working on it after 10 minutes; see https://github.com/$REPO/actions"
+fi
 
 git fetch --quiet --tags origin
 TAG=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' |
@@ -64,14 +82,9 @@ published_sha() {
 		--jq ".assets[] | select(.name == \"Framelog-$V.dmg\") | .digest" | sed 's/^sha256://'
 }
 
-# Unfinished GitHub runs that would publish this tag: release.yml started by
-# the tag, or auto-release.yml, which runs on the commit the tag was made from.
+# Unfinished runs of release.yml, which someone started by hand.
 github_runs() {
-	local parent
-	parent=$(git rev-parse "$COMMIT^")
-	gh api "repos/$REPO/actions/workflows/release.yml/runs?head_sha=$COMMIT" \
-		--jq '.workflow_runs[] | select(.status != "completed") | .id'
-	gh api "repos/$REPO/actions/workflows/auto-release.yml/runs?head_sha=$parent" \
+	gh api "repos/$REPO/actions/workflows/release.yml/runs?per_page=20" \
 		--jq '.workflow_runs[] | select(.status != "completed") | .id'
 }
 

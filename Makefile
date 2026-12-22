@@ -76,9 +76,9 @@ bump:
 	git tag "v$$v"; \
 	git push origin main; \
 	git push origin "v$$v"; \
-	echo "Tagged and pushed v$$v — release CI is running."
+	echo "Tagged and pushed v$$v. Run make publish to release it."
 
-# Publish the newest version tag from this Mac instead of waiting for GitHub.
+# Build and publish the newest version tag from this Mac: the normal way to release.
 # DRY_RUN=1 tests and builds without publishing. Keeps the Mac awake.
 publish:
 	@caffeinate -i scripts/publish.sh
