@@ -40,7 +40,6 @@ import (
 	"github.com/thevedantmodi/framelog/core/outgest"
 	"github.com/thevedantmodi/framelog/core/outgestwatcher"
 	"github.com/thevedantmodi/framelog/core/sdcard"
-	"github.com/thevedantmodi/framelog/core/triggerwatcher"
 	"github.com/thevedantmodi/framelog/core/xmp"
 	"github.com/thevedantmodi/framelog/core/xmpwatcher"
 )
@@ -277,7 +276,6 @@ type runConfig struct {
 	ingestPipeline  *ingest.Pipeline
 	outgestPipeline *outgest.Pipeline
 	ipcServer       *ipc.Server
-	triggerWatcher  *triggerwatcher.Watcher
 	xmpW            *xmpwatcher.Watcher // nil when XMP sync is off
 	outgestW        *outgestwatcher.Watcher
 	sdcardW         *sdcard.Watcher // nil when diskutil not found
@@ -554,16 +552,6 @@ func mainRun() error {
 		},
 	}
 
-	// --- Trigger watcher ---
-	tw := &triggerwatcher.Watcher{
-		IngestTriggerPath:  config.IngestTrigger,
-		OutgestTriggerPath: config.OutgestTrigger,
-		PollInterval:       2 * time.Second,
-		Ingest:             ingestPipeline,
-		Outgest:            outgestPipeline,
-		Logger:             logger,
-	}
-
 	// --- XMP watcher (XMP sync only) ---
 	var xmpW *xmpwatcher.Watcher
 	if userCfg.XMPSync {
@@ -621,7 +609,6 @@ func mainRun() error {
 		ingestPipeline:  ingestPipeline,
 		outgestPipeline: outgestPipeline,
 		ipcServer:       ipcServer,
-		triggerWatcher:  tw,
 		xmpW:            xmpW,
 		outgestW:        outgestW,
 		sdcardW:         sdcardW,
@@ -660,9 +647,6 @@ func run(rc *runConfig, stop <-chan struct{}) error {
 	}
 	defer rc.ipcServer.Stop()
 
-	twStop := make(chan struct{})
-	go rc.triggerWatcher.Run(twStop)
-
 	// Left nil (never ready) when XMP sync is off, so the select below
 	// simply never picks it.
 	var xmpErrCh chan error
@@ -699,7 +683,6 @@ func run(rc *runConfig, stop <-chan struct{}) error {
 		err = fmt.Errorf("outgest watcher died: %w", werr)
 	}
 
-	close(twStop)
 	if rc.xmpW != nil {
 		rc.xmpW.Stop()
 	}

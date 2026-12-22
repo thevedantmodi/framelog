@@ -254,8 +254,8 @@ enum CoreRestartState {
 final class FramelogStatus: ObservableObject {
     @Published private(set) var displayString: String = "Core not running"
     @Published private(set) var loginItemStatus: SMAppService.Status = .notRegistered
-    @Published var ingestRequested = false
-    @Published var outgestRequested = false
+    @Published private(set) var ingestState: ActionState = .idle
+    @Published private(set) var outgestState: ActionState = .idle
     @Published private(set) var coreInstallState: CoreInstallState = .idle
     @Published private(set) var coreRestartState: CoreRestartState = .idle
     // Parsed from crash.log while the core is unreachable — see crashReason().
@@ -684,25 +684,40 @@ final class FramelogStatus: ObservableObject {
 
     // MARK: Manual controls (FL-404)
 
-    func requestIngest() {
-        guard !ingestRequested,
-            (try? touchTriggerFile(at: FramelogPaths.ingestTrigger)) != nil
-        else { return }
-        ingestRequested = true
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            ingestRequested = false
+    // Runs the import pipeline now (ingest_now). The core replies when the run
+    // ends, including the backup that follows, so no 5 s socket timeout here.
+    func runIngest() {
+        guard !ingestState.isRunning else { return }
+        ingestState = .running
+        Task.detached {
+            let json = sendSocketCommand(
+                socketPath: FramelogPaths.socket.path,
+                payload: "{\"command\":\"ingest_now\"}", timeout: 4 * 3600)
+            await MainActor.run {
+                self.ingestState = .finished(ingestNowMessage(json))
+                self.refresh()
+                self.clearActionStateLater {
+                    if case .finished = $0.ingestState { $0.ingestState = .idle }
+                }
+            }
         }
     }
 
-    func requestOutgest() {
-        guard !outgestRequested,
-            (try? touchTriggerFile(at: FramelogPaths.outgestTrigger)) != nil
-        else { return }
-        outgestRequested = true
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            outgestRequested = false
+    // Files finished exports from processed/ now (outgest_now).
+    func runOutgest() {
+        guard !outgestState.isRunning else { return }
+        outgestState = .running
+        Task.detached {
+            let json = sendSocketCommand(
+                socketPath: FramelogPaths.socket.path,
+                payload: "{\"command\":\"outgest_now\"}", timeout: 4 * 3600)
+            await MainActor.run {
+                self.outgestState = .finished(outgestNowMessage(json))
+                self.refresh()
+                self.clearActionStateLater {
+                    if case .finished = $0.outgestState { $0.outgestState = .idle }
+                }
+            }
         }
     }
 

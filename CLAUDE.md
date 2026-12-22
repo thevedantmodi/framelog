@@ -35,7 +35,6 @@ core/         Go module (github.com/thevedantmodi/framelog/core)
   cmd/framelog-sim/ CLI for sim (make sim)
   sdcard/           /Volumes watcher; diskutil check; DCIM + XAVC CLIP copy;
                     copy → ingest → verify card run; VerifyMounted
-  triggerwatcher/   2s poll for .ingest_trigger / .outgest_trigger
   xmp/              sidecar writer
   xmpwatcher/       fsnotify watcher for originals/; debounce+commit
 menubar/      Xcode project; Swift menu bar app
@@ -45,7 +44,7 @@ docs/         PROTOCOL.md (frozen contract), ROADMAP.md, PHASE5_RUNBOOK.md
 ## The three contracts you must not break
 
 1. **`docs/PROTOCOL.md`** — the only thing Go and Swift need to agree on.
-   Any change to IPC shapes, trigger-file semantics, log format, or DB schema
+   Any change to IPC shapes, log format, or DB schema
    must be reflected here in the same commit. Do not let the doc drift.
 
 2. **Injectable binary paths** — no package calls `exec.LookPath` inside a
@@ -135,10 +134,6 @@ The `StatusProvider` interface reads only the mutex-guarded `running` bool and
 two fast DB queries. A slow ingest must not make the core look unreachable to
 a polling status client.
 
-**Remove-before-act for trigger files.** The trigger file is deleted *before*
-calling the runner. If the runner fails mid-run, the file is already gone, so
-the same trigger does not fire again on the next tick.
-
 **`run(rc *runConfig, stop <-chan struct{}) error`** is the testable core of
 the daemon. `mainRun()` does binary resolution + workspace init + DB open +
 wiring, then calls `run()`. Tests build their own `runConfig` with fake
@@ -156,11 +151,8 @@ metadata in apps like Photomator. `framelogd xmp-sync on|off` sets it
 (restart to apply); `framelogd clean-xmp` deletes existing sidecars, keeping
 `.git/`. See PROTOCOL.md §6.
 
-**Trigger files vs. socket:** The Swift app's "Run Ingest Now" / "Run Outgest
-Now" buttons currently use `.ingest_trigger` / `.outgest_trigger` (v1 IPC).
-The socket exists and is tested. The migration from trigger files to socket
-commands is pending (FL-404 follow-up). Until that lands, both mechanisms
-must keep working.
+**The socket is the only IPC.** The old `.ingest_trigger` / `.outgest_trigger`
+files are retired (PROTOCOL.md §2) — do not restore them.
 
 **KeepAlive + CrashLogPath:** The launchd plist sets `KeepAlive=true`. If
 the daemon panics, launchd restarts it. The panic output goes to
@@ -253,9 +245,6 @@ than `t.TempDir()` (which produces long paths under the test cache). See
 
 ## What's not done yet (Phase 6)
 
-- **FL-404 socket migration:** Swift app buttons still use trigger files.
-  Once migrated, both `.ingest_trigger` and `.outgest_trigger` can be retired
-  from the protocol.
 - **FL-601 codesigning/notarization:** deferred — requires a $99 Apple
   Developer account. App runs unsigned; after a Homebrew install
   or upgrade, clear quarantine with `xattr -dr com.apple.quarantine /Applications/Framelog.app`.

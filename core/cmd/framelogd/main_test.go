@@ -18,7 +18,6 @@ import (
 	"github.com/thevedantmodi/framelog/core/logging"
 	"github.com/thevedantmodi/framelog/core/outgest"
 	"github.com/thevedantmodi/framelog/core/outgestwatcher"
-	"github.com/thevedantmodi/framelog/core/triggerwatcher"
 	"github.com/thevedantmodi/framelog/core/xmpwatcher"
 )
 
@@ -150,12 +149,6 @@ func TestColdStart_DirectoriesAndDB(t *testing.T) {
 			SocketPath: socketPath, Ingest: ingestP, Outgest: outgestP,
 			Status: sp, Logger: logger, ReadDeadline: 2 * time.Second,
 		},
-		triggerWatcher: &triggerwatcher.Watcher{
-			IngestTriggerPath:  filepath.Join(base, ".ingest_trigger"),
-			OutgestTriggerPath: filepath.Join(base, ".outgest_trigger"),
-			PollInterval: 50 * time.Millisecond,
-			Ingest: ingestP, Outgest: outgestP, Logger: logger,
-		},
 		xmpW: &xmpwatcher.Watcher{
 			GitPath: gitPath, OriginalsPath: originals,
 			PgrepPath: fakePgrep, DB: dbConn, Logger: logger,
@@ -180,11 +173,11 @@ func TestColdStart_DirectoriesAndDB(t *testing.T) {
 }
 
 // TestSmokeDaemon_StatusResponse starts a fully-wired daemon (real DB, real
-// IPC socket, real triggerwatcher and fsnotify watchers) against temp
+// IPC socket, real fsnotify watchers) against temp
 // directories and fake binaries, dials the Unix socket, sends a status
 // command, and asserts a well-formed response.
 //
-// This test proves that triggerwatcher, ipc, and the main daemon wiring are
+// This test proves that ipc, the pipelines, and the main daemon wiring are
 // actually connected end-to-end — not just unit-tested in isolation.
 func TestSmokeDaemon_StatusResponse(t *testing.T) {
 	base := shortTempDir(t)
@@ -259,16 +252,6 @@ func TestSmokeDaemon_StatusResponse(t *testing.T) {
 		ReadDeadline: 3 * time.Second,
 	}
 
-	// Trigger watcher paths (directories already exist above).
-	tw := &triggerwatcher.Watcher{
-		IngestTriggerPath:  filepath.Join(base, ".ingest_trigger"),
-		OutgestTriggerPath: filepath.Join(base, ".outgest_trigger"),
-		PollInterval:       50 * time.Millisecond,
-		Ingest:             ingestP,
-		Outgest:            outgestP,
-		Logger:             logger,
-	}
-
 	// XMP watcher (watches originals/).
 	xmpW := &xmpwatcher.Watcher{
 		GitPath:          fakeGit,
@@ -294,7 +277,6 @@ func TestSmokeDaemon_StatusResponse(t *testing.T) {
 		ingestPipeline:  ingestP,
 		outgestPipeline: outgestP,
 		ipcServer:       ipcSrv,
-		triggerWatcher:  tw,
 		xmpW:            xmpW,
 		outgestW:        outgestW,
 		sdcardW:         nil, // optional; omit in unit smoke test
@@ -350,6 +332,29 @@ func TestSmokeDaemon_StatusResponse(t *testing.T) {
 	if _, exists := m["photo_count"]; !exists {
 		t.Error("response missing photo_count field")
 	}
+
+	// The menu's Run Ingest Now / Run Outgest Now buttons: with empty folders
+	// both must reach the real pipelines and reply with zero counts.
+	for command, count := range map[string]string{"ingest_now": "imported", "outgest_now": "moved"} {
+		c, err := net.Dial("unix", socketPath)
+		if err != nil {
+			t.Fatalf("dial for %s: %v", command, err)
+		}
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		fmt.Fprintf(c, `{"command":%q}`+"\n", command)
+		line, err := bufio.NewReader(c).ReadString('\n')
+		c.Close()
+		if err != nil {
+			t.Fatalf("%s: read response: %v", command, err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("%s: unmarshal %q: %v", command, line, err)
+		}
+		if m["ok"] != true || m[count] != float64(0) || m["failed"] != float64(0) {
+			t.Errorf("%s = %s, want ok with zero counts", command, line)
+		}
+	}
 }
 
 // TestRun_WatcherDeathIsFatal pins the bug-5 fix: a watcher goroutine dying
@@ -381,12 +386,6 @@ func TestRun_WatcherDeathIsFatal(t *testing.T) {
 			Ingest:     ingestP, Outgest: outgestP,
 			Status: &statusProvider{ingestPipeline: ingestP, outgestPipeline: outgestP},
 			Logger: logger, ReadDeadline: time.Second,
-		},
-		triggerWatcher: &triggerwatcher.Watcher{
-			IngestTriggerPath:  filepath.Join(base, ".ingest_trigger"),
-			OutgestTriggerPath: filepath.Join(base, ".outgest_trigger"),
-			PollInterval:       50 * time.Millisecond,
-			Ingest:             ingestP, Outgest: outgestP, Logger: logger,
 		},
 		xmpW: &xmpwatcher.Watcher{
 			// Nonexistent directory: the startup walk fails and Run returns

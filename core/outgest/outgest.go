@@ -33,7 +33,7 @@ var ErrOutgestPaused = errors.New("outgest_paused")
 
 // Runner is the minimal interface consumers of outgest need. *Pipeline satisfies
 // it. Defined here so packages that depend on outgest behaviour (outgestwatcher,
-// ipc, triggerwatcher) can accept a fake in tests without a full Pipeline.
+// ipc) can accept a fake in tests without a full Pipeline.
 // Paused lets callers that trigger outgest automatically check state before
 // acting, so automatic triggers don't silently discard work while paused.
 type Runner interface {

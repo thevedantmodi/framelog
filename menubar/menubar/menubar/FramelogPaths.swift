@@ -7,8 +7,6 @@ enum FramelogPaths {
     }
     static var catalogDB: URL    { photosDir.appendingPathComponent("catalog.db") }
     static var framelogLog: URL  { photosDir.appendingPathComponent("framelog.log") }
-    static var ingestTrigger: URL  { photosDir.appendingPathComponent(".ingest_trigger") }
-    static var outgestTrigger: URL { photosDir.appendingPathComponent(".outgest_trigger") }
     // Must match config.ReportsDir in the Go core — one receipt per verified card.
     static var reportsDir: URL     { photosDir.appendingPathComponent("reports") }
 

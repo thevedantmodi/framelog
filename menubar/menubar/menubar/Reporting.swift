@@ -393,6 +393,50 @@ func backupNowMessage(_ json: [String: Any]?) -> String {
     }
 }
 
+// Message for an ingest_now response (nil json = core unreachable).
+func ingestNowMessage(_ json: [String: Any]?) -> String {
+    guard let json else { return "Core didn't respond" }
+    if json["ok"] as? Bool == true {
+        return runCountsMessage(
+            json, doneKey: "imported", verb: "Imported", nothing: "Nothing to import")
+    }
+    switch json["error"] as? String {
+    case "ingest_already_running": return "Already importing or backing up"
+    case "ingest_paused": return "Framelog is paused"
+    case "internal_error", nil: return "Ingest failed — see log"
+    case let code?: return "Ingest failed (\(code))"
+    }
+}
+
+// Message for an outgest_now response (nil json = core unreachable).
+func outgestNowMessage(_ json: [String: Any]?) -> String {
+    guard let json else { return "Core didn't respond" }
+    if json["ok"] as? Bool == true {
+        return runCountsMessage(
+            json, doneKey: "moved", verb: "Filed", nothing: "No exports to file")
+    }
+    switch json["error"] as? String {
+    case "outgest_already_running": return "Already filing exports"
+    case "outgest_paused": return "Framelog is paused"
+    case "internal_error", nil: return "Outgest failed — see log"
+    case let code?: return "Outgest failed (\(code))"
+    }
+}
+
+// "Imported 3 files · 1 skipped · 2 failed — see log"; zero parts are left out.
+private func runCountsMessage(
+    _ json: [String: Any], doneKey: String, verb: String, nothing: String
+) -> String {
+    let done = json[doneKey] as? Int ?? 0
+    let skipped = json["skipped"] as? Int ?? 0
+    let failed = json["failed"] as? Int ?? 0
+    guard done + skipped + failed > 0 else { return nothing }
+    var parts = ["\(verb) \(plural(done, "file", "files"))"]
+    if skipped > 0 { parts.append("\(skipped) skipped") }
+    if failed > 0 { parts.append("\(failed) failed — see log") }
+    return parts.joined(separator: " · ")
+}
+
 // MARK: - Card preview
 
 // "Untitled: 312 new (8.1 GB) · 1,040 already imported"

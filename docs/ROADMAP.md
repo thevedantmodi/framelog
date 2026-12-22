@@ -211,12 +211,11 @@ Lightroom's relationship to `originals/`.
   switched off; custom extensions can be added; switched-off types are "ignored" on the
   card report. `set_import_types`, `PROTOCOL.md §12`.
 
-### Pending (FL-404 follow-up)
+### FL-404 follow-up ✓
 
-- **Socket migration for Swift buttons** — "Run Ingest Now" / "Run Outgest Now" currently
-  touch trigger files (v1 IPC). Should send `{"command":"ingest_now"}` /
-  `{"command":"outgest_now"}` over the socket. Once done, both trigger files can be
-  retired from `PROTOCOL.md §2`.
+- **Socket migration for Swift buttons** — "Run Ingest Now" / "Run Outgest Now" send
+  `ingest_now` / `outgest_now` and show the reply. Trigger files are retired
+  (`PROTOCOL.md §2`).
 
 ---
 

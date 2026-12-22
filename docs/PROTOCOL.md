@@ -90,20 +90,12 @@ CREATE TABLE IF NOT EXISTS backup_runs (
   - `published` — set by outgest when a file with a matching `hash8` prefix moves through
     `processed/`. Matching is by embedded filename stem, not re-hashing.
 
-## 2. v1 IPC — trigger files (current Swift button implementation)
+## 2. v1 IPC — trigger files (retired)
 
-| File | Trigger |
-|------|---------|
-| `~/Photos/.ingest_trigger` | "Run Ingest Now" button |
-| `~/Photos/.outgest_trigger` | "Run Outgest Now" button |
-
-Frontend creates an empty file; core polls every 2 seconds, **deletes the file before
-acting** (remove-before-act: if the runner fails mid-run, the trigger does not re-fire on
-the next tick), then runs the pipeline. No payload — pure signal.
-
-**Planned migration (FL-404 follow-up):** once the Swift app's buttons are wired to the
-socket (`ingest_now` / `outgest_now` commands), both trigger files can be retired. Note
-that deprecation here when it happens.
+Until 0.20.0 the "Run Ingest Now" / "Run Outgest Now" buttons created
+`~/Photos/.ingest_trigger` / `~/Photos/.outgest_trigger`, which the core polled for and
+deleted. Both are retired: the buttons send `ingest_now` / `outgest_now` (§3) and the
+core ignores these files.
 
 ## 3. v2 IPC — Unix domain socket (primary, implemented)
 
@@ -178,8 +170,6 @@ startup, the persisted value takes precedence over `FRAMELOG_BACKUP_PATH`.
 together — there is no separate "pause ingest only" mode. While paused:
 - `ingest_now` / `outgest_now` return `ingest_paused` / `outgest_paused` instead
   of running.
-- The trigger-file watcher (§2) leaves `.ingest_trigger` / `.outgest_trigger` in
-  place instead of consuming them, so the pending request fires once resumed.
 - The SD card watcher does not copy card contents (`DCIM/`,
   `PRIVATE/M4ROOT/CLIP/`) or mark the card processed;
   it re-checks the card on every poll tick until resumed, so no physical

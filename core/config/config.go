@@ -18,17 +18,7 @@ var (
 	DBPath    = filepath.Join(home, "Photos", "catalog.db")
 	LogFile   = filepath.Join(home, "Photos", "framelog.log")
 
-	// IngestTrigger is the v1 IPC mechanism (FL-301). Swift touches this file;
-	// the core watches/polls for it. Superseded by the socket in FL-302 but
-	// kept as the fallback transport.
-	IngestTrigger = filepath.Join(home, "Photos", ".ingest_trigger")
-
-	// OutgestTrigger is the v1 IPC mechanism for outgest — the contract extension
-	// documented in PROTOCOL.md §2 (added from Swift side in FL-404, Go-side polling
-	// implemented in FL-301). Same pattern as IngestTrigger.
-	OutgestTrigger = filepath.Join(home, "Photos", ".outgest_trigger")
-
-	// SocketPath is the v2 IPC mechanism (FL-302).
+	// SocketPath is the Unix socket the menu bar app talks to (FL-302).
 	SocketPath = filepath.Join(home, "Library", "Application Support", "Framelog", "framelog.sock")
 
 	// CrashLogPath is where launchd's StandardOutPath/StandardErrorPath point (FL-303).

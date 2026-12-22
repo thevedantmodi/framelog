@@ -13,7 +13,6 @@ import (
 	"github.com/thevedantmodi/framelog/core/logging"
 	"github.com/thevedantmodi/framelog/core/outgest"
 	"github.com/thevedantmodi/framelog/core/outgestwatcher"
-	"github.com/thevedantmodi/framelog/core/triggerwatcher"
 )
 
 // useTempUserConfig points config.UserConfigPath at a fresh temp file.
@@ -68,12 +67,6 @@ func TestRun_NilXMPWatcher(t *testing.T) {
 			SocketPath: filepath.Join(base, "d.sock"), Ingest: ingestP, Outgest: outgestP,
 			Status: &statusProvider{ingestPipeline: ingestP, outgestPipeline: outgestP, configSetter: &configSetter{pipeline: ingestP}},
 			Logger: logger, ReadDeadline: 2 * time.Second,
-		},
-		triggerWatcher: &triggerwatcher.Watcher{
-			IngestTriggerPath:  filepath.Join(base, ".ingest_trigger"),
-			OutgestTriggerPath: filepath.Join(base, ".outgest_trigger"),
-			PollInterval:       50 * time.Millisecond,
-			Ingest:             ingestP, Outgest: outgestP, Logger: logger,
 		},
 		outgestW: &outgestwatcher.Watcher{
 			ProcessedPath: processed, Outgest: outgestP, Logger: logger,
