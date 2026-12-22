@@ -441,6 +441,7 @@ func mainRun() error {
 	pgrepPath, _ := xmpwatcher.FindPgrep()
 	diskutilPath, diskutilErr := sdcard.FindDiskutil()
 	rclonePath, _ := backup.FindRclone()
+	trashPath, _ := ingest.FindTrash()
 
 	// --- Logger ---
 	if err := os.MkdirAll(filepath.Dir(config.LogFile), 0o755); err != nil {
@@ -501,6 +502,10 @@ func mainRun() error {
 		logger.Log(logging.PrefixCore, "rclone not found — backup and SD card watcher disabled")
 	}
 
+	if trashPath == "" {
+		logger.Log(logging.PrefixCore, "trash not found — photos can't be removed from the panel")
+	}
+
 	// --- Work directories + git repo ---
 	if err := initWorkspace(config.Inbox, config.Originals, config.Processed, gitPath, userCfg.XMPSync); err != nil {
 		return err
@@ -530,6 +535,7 @@ func mainRun() error {
 		GitPath:       gitPath,
 		PmsetPath:     pmsetPath,
 		RclonePath:    rclonePath,
+		TrashPath:     trashPath,
 		XMPSync:       userCfg.XMPSync,
 	}
 	ingestPipeline.SetBackupPath(initialBackupPath)
@@ -557,6 +563,7 @@ func mainRun() error {
 		Config:       cs,
 		Reports:      reports,
 		Backup:       ingestPipeline,
+		Remover:      ingestPipeline,
 		Pause:        &pauseController{ingestPipeline: ingestPipeline, outgestPipeline: outgestPipeline},
 		Logger:       logger,
 		Version:      Version,

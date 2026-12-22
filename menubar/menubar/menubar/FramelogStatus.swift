@@ -34,11 +34,8 @@ func loginItemIsInteractive(status: SMAppService.Status) -> Bool {
     return true
 }
 
-// Returns the notification body for a photo-count delta. Pure function, no side effects.
-func importDeltaMessage(oldCount: Int, newCount: Int) -> String {
-    let delta = max(0, newCount - oldCount)
-    return "Imported \(delta) new photo\(delta == 1 ? "" : "s")"
-}
+// The notification body after an import.
+func importedMessage(_ added: Int) -> String { "Imported \(plural(added, "new photo", "new photos"))" }
 
 // isCoreReachable attempts a POSIX connect() to the Unix socket the Go core
 // listens on. Returns immediately — ECONNREFUSED/ENOENT come back in microseconds.
@@ -300,16 +297,12 @@ final class FramelogStatus: ObservableObject {
     private var isRefreshing = false
     private var refreshAgain = false
 
-    private var previousCount = 0
-    private var previousLastImport: String?
-    // The first poll seeds previousCount/previousLastImport from the existing
-    // catalog. Diffing against the zero-value initial state instead would fire
-    // an "Imported N new photos" notification for the whole library on every
-    // app launch.
-    private var hasSeededCounters = false
+    private var library = LibraryCount()
+    // Photos are being chosen for or moved to the Trash (Removal.swift).
+    @Published var isRemoving = false
     private var timer: Timer?
     private var timerInterval: TimeInterval = 0
-    // Same seeding rule as the photo counters: the card report and backup
+    // Same rule as LibraryCount: the card report and backup
     // run already on disk at launch are not news.
     private var hasSeededReports = false
     private var lastSeenCardID: Int?
@@ -436,24 +429,15 @@ final class FramelogStatus: ObservableObject {
         snapshot: CatalogSnapshot?, reachable: Bool, polled: [String: Any]?, crashLog: String?
     ) {
         // Reuse this tick for import notifications (FL-405) — no second timer.
-        // Skipped on the seeding poll: the pre-existing library is not "new".
-        let newCount = snapshot?.photoCount ?? 0
-        if hasSeededCounters,
-            let newLast = snapshot?.lastImport,
-            newLast != previousLastImport,
-            newCount > previousCount
-        {
-            fireImportNotification(oldCount: previousCount, newCount: newCount)
+        if let added = library.update(status: polled, snapshot: snapshot) {
+            postNotification(title: "Framelog", body: importedMessage(added))
         }
-        hasSeededCounters = true
-        previousCount = newCount
-        previousLastImport = snapshot?.lastImport
 
         panel.hasPolled = true
         panel.coreReachable = reachable
         panel.hasCatalog = snapshot != nil
-        panel.photoCount = newCount
-        panel.lastImport = snapshot?.lastImport
+        panel.photoCount = library.photoCount
+        panel.lastImport = library.lastImport
         panel.crashReason = crashReason(logContent: crashLog)
         refreshLoginItemStatus()
 
@@ -650,7 +634,7 @@ final class FramelogStatus: ObservableObject {
     }
 
     // Shows one line of feedback in the panel for a while; nil clears it.
-    private func say(_ message: String?) {
+    func say(_ message: String?) {
         note = message
         noteID += 1
         let id = noteID
@@ -763,11 +747,6 @@ final class FramelogStatus: ObservableObject {
             try? await UNUserNotificationCenter.current()
                 .requestAuthorization(options: [.alert, .sound])
         }
-    }
-
-    private func fireImportNotification(oldCount: Int, newCount: Int) {
-        postNotification(
-            title: "Framelog", body: importDeltaMessage(oldCount: oldCount, newCount: newCount))
     }
 
     private func postNotification(title: String, body: String, openPath: String? = nil) {

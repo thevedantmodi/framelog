@@ -1,26 +1,57 @@
 name: Release
 
-# Triggered by pushing a version tag (`make bump`), or called by
-# auto-release.yml with the tag it just pushed.
+# Builds and publishes a version tag on one of GitHub's Macs. Only runs when
+# started by hand: Actions → Release → Run workflow. The usual way is
+# `make publish` on your own Mac, which is faster; this is for when you're
+# away from it, such as on a phone.
+#
 # The tag must match the contents of the VERSION file — the workflow enforces
 # this so the binary version stamp, the DMG filename, and the GitHub release
 # title are all consistent.
 on:
-  push:
-    tags:
-      - 'v*'
-  workflow_call:
+  workflow_dispatch:
     inputs:
       tag:
-        description: Version tag to build, e.g. v0.21.1
-        required: true
+        description: Version tag to publish, e.g. v0.25.0 (empty = the newest)
+        required: false
         type: string
-    secrets:
-      TAP_TOKEN:
-        required: true
+
+# Two runs must never publish at the same time.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
+  # On Linux, so a mistake shows at once instead of after the wait for a Mac.
+  pick:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Pick the version
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [ -n "$TAG" ] || TAG=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "::error::There is no tag $TAG"; exit 1; }
+          git merge-base --is-ancestor "$TAG" origin/main || { echo "::error::$TAG is not on main"; exit 1; }
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::$TAG is already published. If only Homebrew is behind, run make publish on your Mac"
+            exit 1
+          fi
+          echo "Publishing $TAG" >> "$GITHUB_STEP_SUMMARY"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: pick
     runs-on: macos-latest
     permissions:
       contents: write # create GitHub release + upload assets
@@ -32,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: refs/tags/${{ needs.pick.outputs.tag }}
 
       - uses: actions/setup-go@v5
         with:
@@ -40,7 +71,7 @@ jobs:
 
       - name: Verify tag matches VERSION file
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ needs.pick.outputs.tag }}
         run: |
           WANT="v$(cat VERSION)"
           if [ "$TAG" != "$WANT" ]; then
@@ -95,6 +126,7 @@ jobs:
           # PRs since the previous release); the --notes text below is
           # prepended to it, so the install instructions stay on top.
           gh release create "v${VERSION}" "$DMG" \
+            --verify-tag \
             --title "Framelog ${VERSION}" \
             --generate-notes \
             --notes "## Install

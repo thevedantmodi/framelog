@@ -663,7 +663,7 @@ func (r *Report) ignoredTypes() string {
 			types[strings.ToUpper(strings.TrimPrefix(filepath.Ext(f.RelPath), "."))]++
 		}
 	}
-	return formatTypes(types)
+	return FormatTypes(types)
 }
 
 // StateCounts tallies Files by State.
@@ -734,7 +734,7 @@ func (r *Report) Summary() db.CardReport {
 		FilesNew:      newN,
 		FilesExisting: existing,
 		FilesReused:   r.FilesReused,
-		FileTypes:     formatTypes(types),
+		FileTypes:     FormatTypes(types),
 		CameraModels:  strings.Join(sortedKeys(models), ", "),
 		CaptureFirst:  first,
 		CaptureLast:   last,
@@ -744,9 +744,9 @@ func (r *Report) Summary() db.CardReport {
 	}
 }
 
-// formatTypes renders {"ARW": 312, "MP4": 4} as "ARW 312 · MP4 4", largest
+// FormatTypes renders {"ARW": 312, "MP4": 4} as "ARW 312 · MP4 4", largest
 // count first so the headline format leads.
-func formatTypes(types map[string]int) string {
+func FormatTypes(types map[string]int) string {
 	keys := sortedKeys(types)
 	sort.SliceStable(keys, func(i, j int) bool { return types[keys[i]] > types[keys[j]] })
 	parts := make([]string, len(keys))

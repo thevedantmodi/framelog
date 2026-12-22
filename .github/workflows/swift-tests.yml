@@ -1,7 +1,7 @@
 name: Swift tests
 
 # Shows a broken app on the pull request, before merging: merging a fix or feat
-# starts a release. Kept out of ci.yml because auto-release.yml waits for that
+# tags a version. Kept out of ci.yml because auto-release.yml waits for that
 # one before tagging, and a Mac from GitHub can take many minutes to arrive.
 on:
   pull_request:

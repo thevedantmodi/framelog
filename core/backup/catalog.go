@@ -208,9 +208,9 @@ func syncDir(dir string) {
 }
 
 // pruneCatalogSnapshots deletes the oldest snapshots beyond
-// MaxCatalogSnapshots. Framelog never removes photos from the catalog, so an
-// old snapshot listing more photos than the new one means the catalog was
-// emptied or damaged since; that snapshot stays however old it is. So does one
+// MaxCatalogSnapshots. An old snapshot
+// listing more photos than the new one may mean the catalog was emptied or
+// damaged since (or that photos were removed on purpose); that snapshot stays however old it is. So does one
 // that cannot be read. The snapshot just written (keep) is never a candidate,
 // even if the clock was set back and its name sorts first.
 func pruneCatalogSnapshots(dir, keep string) (int, error) {

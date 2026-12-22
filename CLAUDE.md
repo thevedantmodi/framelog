@@ -25,7 +25,8 @@ core/         Go module (github.com/thevedantmodi/framelog/core)
   exif/             exiftool subprocess wrapper
   gitops/           git CLI wrapper; pmset AC-power check
   hasher/           SHA-256
-  ingest/           RunIngest; concurrency guard (TryAcquire/Release)
+  ingest/           RunIngest; concurrency guard (TryAcquire/Release);
+                    remove.go moves photos to the Trash
   ipc/              Unix socket server; one JSON command per connection
   launchd/          plist generation; Install/Uninstall
   logging/          structured logger (PREFIX, fsync on every write)
@@ -43,6 +44,7 @@ menubar/      Xcode project; Swift menu bar app
   PanelState.swift    what the panel says (pure, unit-tested)
   PanelController.swift  menu bar icon + floating panel (not MenuBarExtra:
                       that always closes on a click elsewhere)
+  LibraryCount.swift, Removal.swift   photo count; Remove photos
   ContentView, CardPages, SettingsPages, DialView, PanelStyle   the drawing
   DemoStatus.swift    Debug-only fake core: -FramelogDemo YES
                       [-FramelogDemoState safe] [-FramelogDemoWindow YES]
@@ -102,16 +104,17 @@ backup or verification behaviour, add or update a scenario in
 
 ## Releasing a new version (bump → GitHub Release → Homebrew)
 
-**Merging a PR to `main` can publish a release.** `auto-release.yml` reads the
-titles of the PRs merged since the last tag: `fix:`/`perf:` = patch, `feat:` =
-minor, other types = no release. It runs the Go tests, bumps
-`VERSION`, tags, and publishes. So the PR title is a release decision, and the
-app must be tried **before** merging. `swift-tests.yml` runs the Swift tests on PRs
-that touch the app, and `release.yml` again before publishing; `make test-swift` is
-the quick way locally. Add the `no-release` label to hold a PR
-back (it ships with the next release). A breaking change (`feat!:`) blocks
-automatic releases until it is released by hand. Full details:
-`docs/RELEASE_RUNBOOK.md`.
+**Merging picks the version; `make publish` on the user's Mac makes it public.**
+`auto-release.yml` reads the titles of the PRs merged since the last tag:
+`fix:`/`perf:` = patch, `feat:` = minor, other types = no version. It runs the Go
+tests, bumps `VERSION` and tags, and stops there. So the PR title is a release
+decision. GitHub builds a release only when `release.yml` is started by hand
+(Actions → Release → Run workflow), for when the user is away from the Mac.
+`swift-tests.yml` runs the Swift tests on PRs that touch the app, and both ways of
+publishing run them again; `make test-swift` is the quick way locally. Add the
+`no-release` label to hold a PR back (it ships with the next version). A breaking
+change (`feat!:`) blocks automatic versions until it is released by hand. Full
+details: `docs/RELEASE_RUNBOOK.md`.
 
 Releasing by hand:
 
@@ -119,24 +122,23 @@ Releasing by hand:
 git checkout main && git pull        # merge feature PRs first
 make test                            # Go + Swift; fails if either does
 make bump                            # prompts for the new version
+make publish                         # builds it and makes it public
 ```
 
 `make bump` writes `VERSION`, commits `Bump version to X` (the one commit
 message exempt from Conventional Commits), tags `vX`, then pushes `main`
-and the tag. The tag push runs `.github/workflows/release.yml`: builds
-`framelogd` + `Framelog.app` stamped with `VERSION`, makes the DMG, opens
+and the tag. `make publish` (`scripts/publish.sh`) then tests and builds
+`framelogd` + `Framelog.app` stamped with `VERSION`, makes the DMG, asks, opens
 the GitHub Release, and rewrites `version`/`sha256` in the
-`thevedantmodi/homebrew-framelog` tap (needs the `TAP_TOKEN` secret).
+`thevedantmodi/homebrew-framelog` tap. `DRY_RUN=1` publishes nothing.
 
-- **`make publish`** builds and publishes the newest tag from this Mac when
-  GitHub's Mac runners are slow (`scripts/publish.sh`; `DRY_RUN=1` publishes
-  nothing). It is public like `make bump`: same go-ahead rule. It repeats the steps
-  of `release.yml`, so change both together.
+- `release.yml` does the same steps on GitHub (its tap update needs the
+  `TAP_TOKEN` secret), so change both together.
 - **Run `make bump` from `main` only.** It commits and tags the *current* branch but
   pushes local `main` — from a feature branch the release is built from
   unmerged code that `origin/main` never gets.
-- **Never run it without an explicit go-ahead** — a pushed tag is public
-  and hard to undo.
+- **Never run `make bump` or `make publish`, or start `release.yml`, without an
+  explicit go-ahead** — a release is public and hard to undo.
 - Versioning: patch = fix, minor = new feature, major = breaking protocol
   or schema change.
 - Any cask change other than version/sha256 (dependency, `zap` path) must be
@@ -209,13 +211,20 @@ than `t.TempDir()` (which produces long paths under the test cache). See
   panel): it never changes the photo
   backup's outcome, `pending`, or a card's verdict. Pruning keeps the newest
   10 but never deletes a snapshot listing more photos than the new one, so an
-  emptied catalog can't push out the good copy. Snapshots use their own
+  emptied catalog can't push out the good copy (after a removal, §14, that only
+  means a few extra old ones). Snapshots use their own
   read-only connection because the daemon's pool has one connection and
   `status` needs it. See PROTOCOL.md §13.
 - Ingest never writes to a library file's real name: copy to
   `config.PartialName`, sync, rename, sync the folder, then insert, then delete
   the inbox source (the clip's XML before the clip, so a crash can't orphan it).
   Leftovers are deleted only if `config.IsPartialName` accepts the whole name.
+- `ingest.RemovePhotos` (`remove.go`) is the only thing that takes photos out of
+  the library, and the only thing that touches the backup's photos. It moves them to
+  the Trash with macOS's `trash`, never deletes. The order is fixed: backup copy,
+  catalog row, library file. It judges success by whether the file is gone, not by
+  exit codes, and re-checks that the drive is still mounted, because every file on
+  an unplugged drive looks gone. See PROTOCOL.md §14.
 - `rclonerun.Run` always passes `--inplace=false`, which rclone before 1.63
   rejects. Deliberate: a killed in-place copy leaves a truncated file under its
   real name, and on the backup `--immutable` would then keep it forever.

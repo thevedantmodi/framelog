@@ -13,8 +13,8 @@ nonisolated enum CatalogReader {
     static func read(dbPath: String) -> CatalogSnapshot? {
         var db: OpaquePointer?
         // immutable=1 skips WAL/shm files entirely. Without it, SQLITE_OPEN_READONLY
-        // fails to create the -shm file that WAL mode requires. Safe here because
-        // we open/close on every poll tick and never write.
+        // fails to create the -shm file that WAL mode requires. The price: rows still
+        // in the log are missing, so LibraryCount prefers the core's own count.
         let uri = "file:\(dbPath)?immutable=1"
         let rc = sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
         guard rc == SQLITE_OK, let db else {

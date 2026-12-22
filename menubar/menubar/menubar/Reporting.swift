@@ -356,26 +356,17 @@ func outgestNowMessage(_ json: [String: Any]?) -> String {
     }
 }
 
-// Exports are skipped only when a file with that name is already filed. A
-// different version needs the user, so say so instead of "skipped".
+// Exports are skipped only when the same file is already filed.
 private func exportCountsMessage(_ json: [String: Any]) -> String {
     let moved = json["moved"] as? Int ?? 0
+    let versions = json["new_versions"] as? Int ?? 0
     let skipped = json["skipped"] as? Int ?? 0
     let failed = json["failed"] as? Int ?? 0
     var parts: [String] = []
     if moved > 0 { parts.append("Filed \(plural(moved, "file", "files"))") }
-    if failed > 0 { parts.append("\(failed) failed") }
-    if let different = json["skipped_different"] as? Int {
-        if skipped > different { parts.append("\(skipped - different) already filed") }
-        if different > 0 {
-            parts.append(
-                "\(plural(different, "export", "exports")) not filed: a different version is already there. See log"
-            )
-        }
-    } else if skipped > 0 {
-        parts.append("\(skipped) skipped, name already filed")  // older core
-    }
-    if failed > 0 && json["skipped_different"] as? Int ?? 0 == 0 { parts.append("see log") }
+    if versions > 0 { parts.append("\(plural(versions, "new version", "new versions")) kept next to the old") }
+    if skipped > 0 { parts.append("\(skipped) already filed") }
+    if failed > 0 { parts.append("\(failed) failed, see log") }
     return parts.isEmpty ? "No exports to file" : parts.joined(separator: " · ")
 }
 

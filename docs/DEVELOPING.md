@@ -4,7 +4,7 @@ Framelog is a Go daemon (`framelogd`, in `core/`) and a Swift menu bar app
 (`Framelog.app`, in `menubar/`). They talk over a Unix socket.
 
 - [PROTOCOL.md](PROTOCOL.md): the contract between the two (commands, database, log format)
-- [RELEASE_RUNBOOK.md](RELEASE_RUNBOOK.md): how releases work. Merging a `fix:` or `feat:` PR publishes one.
+- [RELEASE_RUNBOOK.md](RELEASE_RUNBOOK.md): how releases work. Merging a `fix:` or `feat:` PR tags a version; `make publish` releases it.
 - [ROADMAP.md](ROADMAP.md): what's built and what's planned
 - [CLAUDE.md](../CLAUDE.md): code conventions and the reasons behind odd-looking choices
 

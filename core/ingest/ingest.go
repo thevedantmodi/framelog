@@ -80,6 +80,7 @@ type Pipeline struct {
 	GitPath       string
 	PmsetPath     string
 	RclonePath    string
+	TrashPath     string // FindTrash; "" = photos can't be removed
 	BackupPath    string // initial value; SetBackupPath overrides at runtime
 
 	// XMPSync, when true, writes a .xmp sidecar next to each import and

@@ -721,6 +721,72 @@ var scenarios = []scenario{
 			return nil
 		},
 	},
+	{
+		id:    "remove-photos",
+		title: "Removing photos from the library",
+		story: "Old photos go to the Trash from the Mac and the backup drive; the card can still bring them back.",
+		run: func(s *sim, c *check) error {
+			raw, err := s.libraryFile("arw")
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(s.originals, raw)
+			if err != nil {
+				return err
+			}
+			copyPath := filepath.Join(backup.DestDir(s.getBackupPath()), rel)
+			before, err := db.PhotoCount(s.conn)
+			if err != nil {
+				return err
+			}
+			// The last run's report arrives just before the watcher goes idle.
+			ask := func(rest string) (m map[string]any, err error) {
+				for i := 0; i < 50; i++ {
+					m, err = s.call(fmt.Sprintf(`{"command":"remove_photos","paths":[%q],%s}`, raw, rest))
+					if err != nil || m["error"] != "ingest_already_running" {
+						break
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				return m, err
+			}
+			m, err := ask(`"dry_run":true`)
+			if err != nil {
+				return err
+			}
+			c.expect(m["photos"] == 1.0 && m["on_backup"] == 1.0 && m["file_types"] == "ARW 1", "dry run: %v", m)
+			if _, err := os.Stat(raw); err != nil {
+				return fmt.Errorf("the dry run touched the photo: %w", err)
+			}
+			if m, err = ask(`"from_backup":true,"expected":1`); err != nil {
+				return err
+			}
+			c.expect(m["removed"] == 1.0 && m["failed"] == 0.0, "removal: %v", m)
+			for _, p := range []string{raw, copyPath} {
+				_, err := os.Stat(p)
+				c.expect(os.IsNotExist(err), "%s is still there", p)
+			}
+			after, err := db.PhotoCount(s.conn)
+			if err != nil {
+				return err
+			}
+			c.expect(after == before-1, "catalog went from %d to %d photos", before, after)
+			c.note("1 RAW moved to the Trash on both drives; the catalog lists %d photos, was %d", after, before)
+
+			// The card still holds it: that is an ordinary new photo again.
+			if err := s.eject(); err != nil {
+				return err
+			}
+			_, r, err := s.insert()
+			if err != nil {
+				return err
+			}
+			describeReport(c, r)
+			_, statErr := os.Stat(raw)
+			c.expect(r.SafeToFormat && statErr == nil, "the card should bring the photo back: %v", problemsText(r))
+			return nil
+		},
+	},
 }
 
 // IDs lists every scenario ID in run order.

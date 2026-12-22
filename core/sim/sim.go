@@ -140,7 +140,7 @@ func Run(opts Options) (Summary, error) {
 	if s.tools.realRclone {
 		rcloneKind = "real (" + s.tools.rclone + ")"
 	}
-	s.say("Tools:   git (real), rclone %s, exiftool/diskutil/pmset (fake)\n\n", rcloneKind)
+	s.say("Tools:   git (real), rclone %s, exiftool/diskutil/pmset/trash (fake)\n\n", rcloneKind)
 
 	want := map[string]bool{}
 	for _, id := range opts.Only {
@@ -249,7 +249,7 @@ func (s *sim) setup() error {
 	s.pipeline = &ingest.Pipeline{
 		DB: s.conn, Logger: s.logger, InboxPath: s.inbox, OriginalsPath: s.originals,
 		ExiftoolPath: s.tools.exiftool, GitPath: s.tools.git, PmsetPath: s.tools.pmset,
-		RclonePath: s.tools.rclone, Activity: s.tracker,
+		RclonePath: s.tools.rclone, TrashPath: s.tools.trash, Activity: s.tracker,
 	}
 	s.pipeline.SetBackupPath(s.backupDir)
 	s.outgest = &outgest.Pipeline{DB: s.conn, Logger: s.logger, ProcessedPath: s.processed,
@@ -272,6 +272,7 @@ func (s *sim) setup() error {
 		Reports: &simReports{s},
 		Card:    s.watcher,
 		Backup:  s.pipeline,
+		Remover: s.pipeline,
 		Logger:  s.logger, Version: "sim", ReadDeadline: 5 * time.Second,
 		Caps: ipc.Capabilities{SDCardWatch: true, Backup: true, ACPowerGate: true},
 	}

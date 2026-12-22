@@ -41,6 +41,9 @@ const fakeExiftool = `echo '[{"Model":"ILCE-7CM2","DateTimeOriginal":"2026:11:06
 
 const fakePmset = `echo "Now drawing from 'Battery Power'"`
 
+// fakeTrash moves files into a Trash folder in the sandbox.
+const fakeTrash = `mkdir -p %[1]q && mv "$@" %[1]q`
+
 // fakeRclone takes the backup drive's path, the backup-full marker path, the
 // pull-card marker path, and where the card is mounted and ejected to.
 const fakeRcloneTmpl = `
@@ -113,8 +116,8 @@ exit 0
 `
 
 type tools struct {
-	git, exiftool, rclone, diskutil, pmset string
-	realRclone                             bool
+	git, exiftool, rclone, diskutil, pmset, trash string
+	realRclone                                    bool
 }
 
 func writeScript(dir, name, body string) (string, error) {
@@ -132,6 +135,10 @@ func writeFakeTools(binDir, backupDir, fullMarker, pullMarker, mounted, ejected 
 		return t, err
 	}
 	if t.pmset, err = writeScript(binDir, "pmset", fakePmset); err != nil {
+		return t, err
+	}
+	if t.trash, err = writeScript(binDir, "trash",
+		fmt.Sprintf(fakeTrash, filepath.Join(filepath.Dir(binDir), "Trash"))); err != nil {
 		return t, err
 	}
 	t.rclone, err = writeScript(binDir, "rclone", fmt.Sprintf(fakeRcloneTmpl, backupDir, fullMarker, pullMarker, mounted, ejected))

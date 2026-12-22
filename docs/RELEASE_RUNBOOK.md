@@ -1,49 +1,47 @@
 # Release Runbook
 
-Merging a `fix:` or `feat:` PR releases Framelog automatically. You can also
-cut a release by hand.
+1. Merge a `fix:` or `feat:` PR. GitHub picks the version, tests it and tags it.
+2. On your Mac, run `make publish`. It builds that version and makes it public.
+
+Away from your Mac, such as on your phone, let GitHub build it instead: see
+[Publishing from GitHub](#publishing-from-github).
 
 ---
 
-## Automatic releases (on merge)
+## Versions (on merge)
 
 After every merge to `main`, `.github/workflows/auto-release.yml` looks at the
 titles of all PRs merged since the last version tag. The highest one wins:
 
-| PR title | Release |
+| PR title | Version |
 |---|---|
 | `fix:` / `perf:` | patch (0.21.0 → 0.21.1) |
 | `feat:` | minor (0.21.0 → 0.22.0) |
 | `docs:` / `test:` / `chore:` / `ci:` / `refactor:` / anything else | none |
 | any type with `!`, e.g. `feat!:` | none — release it by hand |
 
-It then runs the Go tests, commits the new `VERSION`, tags it, and
-runs `release.yml` to build and publish. There is no pause after merging, so
-**try the app from the PR's branch first**. A PR that changes the app also gets a
-"Swift tests" check. It needs one of GitHub's Macs, so it can be slow to start; on
-your own Mac `make test-swift` is quicker. The release build runs the Swift tests
-again and publishes nothing if they fail.
+It then runs the Go tests, commits the new `VERSION` and tags it. **Nothing is
+public yet**: Homebrew and the Releases page change only when you publish. A PR
+that changes the app also gets a "Swift tests" check. It needs one of GitHub's
+Macs, so it can be slow to start; on your own Mac `make test-swift` is quicker.
+
+You can merge several PRs before publishing. Each gets its own version tag, and
+publishing the newest one releases them all.
 
 - **Hold a PR back:** add the `no-release` label before merging. Its code still
-  ships with the next release, whichever PR causes that.
-- **Release a held PR on its own:** remove the label, then run "Release on
+  ships with the next version, whichever PR causes that.
+- **Version a held PR on its own:** remove the label, then run "Version on
   merge" from the Actions tab.
-- **Breaking changes** stop automatic releases until you run `make bump`. Every
+- **Breaking changes** stop automatic versions until you run `make bump`. Every
   later release would contain them too.
-- **Several merges close together** can end up in one release.
-- **A failed test** means no release. The next merge or a manual run tries again.
-- **A failed build after the tag was pushed:** use "Re-run failed jobs" on that
-  run. If the GitHub release already exists, only the tap is left; see step 4.
-- **Stuck waiting for a machine:** publish it from your Mac; see below.
+- **Several merges close together** can end up in one version.
+- **A failed test** means no version. The next merge or a manual run tries again.
 - The version commit is pushed by `github-actions[bot]`. If you protect `main`,
   it must be allowed to push there.
 
 ---
 
 ## Publishing from your Mac
-
-The build needs one of GitHub's Macs, and the wait for one is sometimes long.
-Once the version tag is pushed you can build and publish it yourself:
 
 ```bash
 DRY_RUN=1 make publish   # test and build only, change nothing on GitHub
@@ -55,15 +53,31 @@ never included), and runs the Go **and** Swift tests. Then it creates the GitHub
 Release and updates the Homebrew tap. It needs Xcode and `gh auth login`; it does
 not use `TAP_TOKEN`.
 
-- It never picks a version. Merge a PR or run `make bump` first.
-- It can't publish twice. If GitHub's build is still waiting, it is cancelled
-  first; if it is already running, `make publish` stops and lets it finish.
+- It never picks a version. Merge a PR or run `make bump` first. Straight after a
+  merge it waits until GitHub has tagged the new version.
+- It can't publish twice. If you also started a build on GitHub and it is still
+  waiting for a Mac, it is cancelled first; if it is already building,
+  `make publish` stops and lets it finish.
 - If something fails halfway, run it again. When the release already exists, only
   the Homebrew tap is checked and updated.
-- GitHub shows the cancelled run as cancelled. That is expected.
 
 `scripts/publish.sh` repeats the build and publish steps of `release.yml`, so
 change both together.
+
+---
+
+## Publishing from GitHub
+
+For when you're not at your Mac. It is slower, because it waits for one of
+GitHub's Macs, and GitHub gives up if none is free for a while.
+
+1. Wait until "Version on merge" has finished, so the new tag exists.
+2. Open `github.com/thevedantmodi/framelog/actions/workflows/release.yml` in a
+   browser and press **Run workflow**. Leave the tag empty for the newest version.
+
+It refuses a version that is already published. If a build fails, press "Re-run
+failed jobs". If the release exists but Homebrew is behind, run `make publish` on
+your Mac: it then only updates the tap.
 
 ---
 
@@ -128,8 +142,8 @@ git push origin main
 git push origin v0.2.0
 ```
 
-The tag push triggers the release CI workflow
-(`.github/workflows/release.yml`). It:
+Then run `make publish`, or start `.github/workflows/release.yml` on GitHub. The
+workflow:
 
 1. Verifies the tag matches `VERSION` (fails fast if they diverge)
 2. Builds `framelogd` with `-ldflags "-X main.Version=<VERSION>"`
@@ -144,8 +158,6 @@ The tag push triggers the release CI workflow
 7. Updates the Homebrew tap: rewrites `version` and `sha256` in
    `Casks/framelog.rb` in `homebrew-framelog` and pushes (needs the
    `TAP_TOKEN` secret)
-
-Monitor progress at `github.com/thevedantmodi/framelog/actions`.
 
 ### 4 — Homebrew cask (automatic)
 

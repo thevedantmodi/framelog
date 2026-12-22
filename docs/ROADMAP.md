@@ -162,7 +162,7 @@ Lightroom's relationship to `originals/`.
   account)* — app runs unsigned for personal use; Homebrew users clear quarantine with `xattr -dr com.apple.quarantine /Applications/Framelog.app`.
   Revisit when distributing publicly.
 
-- **FL-605 ✓ — Release CI/CD** — `.github/workflows/release.yml` triggers on `v*` tags,
+- **FL-605 ✓ — Release CI/CD** — `.github/workflows/release.yml` is started by hand (`make publish` is the usual way),
   builds Go + Swift (unsigned) on `macos-latest`, bundles `framelogd` into the app,
   creates DMG, opens a GitHub Release with the DMG attached and sha256 in the notes.
   Process: bump `VERSION`, commit, `git tag vX.Y.Z && git push origin vX.Y.Z`.

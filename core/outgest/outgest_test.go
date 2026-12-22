@@ -250,41 +250,69 @@ func TestOrganizeFile_AlreadyOrganized(t *testing.T) {
 	}
 }
 
-// TestRunOutgest_LogSummaryFormat reads the log file after a RunOutgest and
-// asserts the summary line matches the PROTOCOL.md §5 format.
-func TestRunOutgest_DifferentVersionAlreadyFiled(t *testing.T) {
+// A re-export under the same name is kept next to the first one, never over it.
+func TestRunOutgest_FilesNewVersions(t *testing.T) {
+	const fullHash = "4a66885d11111111111111111111111111111111111111111111111111111111"
 	p, processed := newPipeline(t, testDate)
+	if err := db.InsertPhoto(p.DB, db.Photo{Hash: fullHash}); err != nil {
+		t.Fatal(err)
+	}
+	destDir := filepath.Join(processed, "2026", "06")
+	const name = "20260622_140311_4a66885d.jpg"
+	for i, tc := range []struct {
+		content string
+		want    Counts
+	}{
+		{"first", Counts{Moved: 1}},
+		{"second", Counts{Moved: 1, NewVersions: 1}},
+		{"third!", Counts{Moved: 1, NewVersions: 1}}, // same size as "second"
+		{"second", Counts{Skipped: 1}},               // already filed as -2
+	} {
+		writeFile(t, processed, name, tc.content)
+		if got, err := p.RunOutgest(); err != nil || got != tc.want {
+			t.Errorf("export %d: counts = %+v, %v; want %+v", i+1, got, err, tc.want)
+		}
+	}
+	for file, want := range map[string]string{
+		filepath.Join(destDir, name):                             "first",
+		filepath.Join(destDir, "20260622_140311_4a66885d-2.jpg"): "second",
+		filepath.Join(destDir, "20260622_140311_4a66885d-3.jpg"): "third!",
+		filepath.Join(processed, name):                           "second",
+	} {
+		if got, err := os.ReadFile(file); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", file, got, err, want)
+		}
+	}
+	if entries, _ := os.ReadDir(destDir); len(entries) != 3 {
+		t.Errorf("%d files filed, want 3", len(entries))
+	}
+}
+
+// A new version still marks its photo published, though its filed name no
+// longer ends in the hash.
+func TestOrganizeFile_NewVersionPublishes(t *testing.T) {
+	const fullHash = "4a66885d11111111111111111111111111111111111111111111111111111111"
+	p, processed := newPipeline(t, testDate)
+	if err := db.InsertPhoto(p.DB, db.Photo{Hash: fullHash}); err != nil {
+		t.Fatal(err)
+	}
 	destDir := filepath.Join(processed, "2026", "06")
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []struct{ name, waiting, filed string }{
-		{"same.jpg", "one", "one"},
-		{"resized.jpg", "newer export", "older"},
-		{"same-size.jpg", "aaaa", "bbbb"},
-	} {
-		writeFile(t, processed, f.name, f.waiting)
-		writeFile(t, destDir, f.name, f.filed)
+	const name = "20260622_140311_4a66885d.jpg"
+	writeFile(t, destDir, name, "old")
+	if r, err := p.OrganizeFile(writeFile(t, processed, name, "new")); err != nil || r != ResultMovedNewVersion {
+		t.Fatalf("OrganizeFile = %q, %v", r, err)
 	}
-
-	counts, err := p.RunOutgest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := (Counts{Skipped: 3, SkippedDifferent: 2}); counts != want {
-		t.Errorf("counts = %+v, want %+v", counts, want)
-	}
-	// Neither version may be touched.
-	for path, want := range map[string]string{
-		filepath.Join(processed, "resized.jpg"): "newer export",
-		filepath.Join(destDir, "resized.jpg"):   "older",
-	} {
-		if got, err := os.ReadFile(path); err != nil || string(got) != want {
-			t.Errorf("%s = %q, %v; want %q", path, got, err, want)
-		}
+	var status string
+	if err := p.DB.QueryRow("SELECT status FROM photos").Scan(&status); err != nil || status != db.StatusPublished {
+		t.Errorf("status = %q, %v; want published", status, err)
 	}
 }
 
+// TestRunOutgest_LogSummaryFormat reads the log file after a RunOutgest and
+// asserts the summary line matches the PROTOCOL.md §5 format.
 func TestRunOutgest_LogSummaryFormat(t *testing.T) {
 	binDir := t.TempDir()
 	processed := t.TempDir()
@@ -360,4 +388,3 @@ func TestPauseResume_BlocksAndUnblocksRunOutgest(t *testing.T) {
 		t.Fatal("Paused() = true after Resume()")
 	}
 }
-
