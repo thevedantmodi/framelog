@@ -1,4 +1,4 @@
-.PHONY: build build-go build-swift bundle dmg release sha test clean
+.PHONY: build build-go build-swift bundle dmg release sha test bump publish clean
 
 VERSION      := $(shell cat VERSION)
 XCODE_PROJECT := menubar/menubar/menubar.xcodeproj
@@ -78,6 +78,11 @@ bump:
 	git push origin main; \
 	git push origin "v$$v"; \
 	echo "Tagged and pushed v$$v — release CI is running."
+
+# Publish the newest version tag from this Mac instead of waiting for GitHub.
+# DRY_RUN=1 tests and builds without publishing. Keeps the Mac awake.
+publish:
+	@caffeinate -i scripts/publish.sh
 
 clean:
 	rm -rf core/framelogd build/

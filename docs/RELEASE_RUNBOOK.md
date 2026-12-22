@@ -36,8 +36,36 @@ xcodebuild test -project menubar/menubar/menubar.xcodeproj -scheme menubar -dest
 - **A failed test** means no release. The next merge or a manual run tries again.
 - **A failed build after the tag was pushed:** use "Re-run failed jobs" on that
   run. If the GitHub release already exists, only the tap is left; see step 4.
+- **Stuck waiting for a machine:** publish it from your Mac; see below.
 - The version commit is pushed by `github-actions[bot]`. If you protect `main`,
   it must be allowed to push there.
+
+---
+
+## Publishing from your Mac
+
+The build needs one of GitHub's Macs, and the wait for one is sometimes long.
+Once the version tag is pushed you can build and publish it yourself:
+
+```bash
+DRY_RUN=1 make publish   # test and build only, change nothing on GitHub
+make publish             # the same, then asks before publishing
+```
+
+It takes the newest version tag, builds it from a clean copy (local edits are
+never included), and runs the Go **and** Swift tests. Then it creates the GitHub
+Release and updates the Homebrew tap. It needs Xcode and `gh auth login`; it does
+not use `TAP_TOKEN`.
+
+- It never picks a version. Merge a PR or run `make bump` first.
+- It can't publish twice. If GitHub's build is still waiting, it is cancelled
+  first; if it is already running, `make publish` stops and lets it finish.
+- If something fails halfway, run it again. When the release already exists, only
+  the Homebrew tap is checked and updated.
+- GitHub shows the cancelled run as cancelled. That is expected.
+
+`scripts/publish.sh` repeats the build and publish steps of `release.yml`, so
+change both together.
 
 ---
 
