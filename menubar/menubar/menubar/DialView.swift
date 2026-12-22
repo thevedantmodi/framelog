@@ -54,18 +54,29 @@ struct DialView: View {
             let t = isWorking && !reduceMotion ? max(0, time.date.timeIntervalSince(workingSince)) : 0
             ZStack {
                 ring(t)
-                Circle().stroke(bladeColor, lineWidth: 5).padding(28)
-                ApertureBlades(opening: opening(t), turn: t * 0.3)
-                    .stroke(bladeColor, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-                    .padding(28)
-                    .opacity(mark == nil ? 1 : 0)
+                // Dimmed as one, so the blade ends don't show through the rim.
+                ZStack {
+                    Circle().stroke(Color.primary, lineWidth: 5)
+                    ApertureBlades(opening: opening(t), turn: turn(t))
+                        .stroke(Color.primary, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                        .opacity(mark == nil ? 1 : 0)
+                }
+                .padding(28)
+                .compositingGroup()
+                .opacity(bladeOpacity)
                 mark
             }
         }
         .frame(width: 176, height: 176)
-        .animation(reduceMotion ? nil : .spring(duration: 0.6, bounce: 0.25), value: kind)
+        .animation(kindChange, value: kind)
         .onChange(of: isWorking) { _, now in if now { workingSince = Date() } }
         .accessibilityHidden(true)  // the headline says the same in words
+    }
+
+    // Pausing shuts the blades like a camera switching off: quick, no bounce.
+    private var kindChange: Animation? {
+        if reduceMotion { return nil }
+        return kind == .paused ? .easeInOut(duration: 0.45) : .spring(duration: 0.6, bounce: 0.25)
     }
 
     private func ring(_ t: Double) -> some View {
@@ -101,20 +112,29 @@ struct DialView: View {
         .padding(3.5)
     }
 
-    // Breathes slowly while working; otherwise rests half open, or nearly
-    // closed when a card has just been found.
+    // Breathes slowly while working; otherwise rests half open, nearly closed
+    // when a card has just been found, or shut while paused.
     private func opening(_ t: Double) -> Double {
         switch kind {
         case .working: return 0.36 + 0.24 * sin(t * 1.1)
         case .found: return 0.18
+        case .paused: return 0
         default: return 0.36
         }
     }
 
-    private var bladeColor: Color {
+    // Turns while working; the blades also twist a sixth of a turn as they
+    // shut, and back as they open. Six blades look the same every sixth of a
+    // turn, so wrapping there is invisible and keeps the angle small: a long
+    // run would otherwise whirl round many times when it ends.
+    private func turn(_ t: Double) -> Double {
+        kind == .paused ? .pi / 3 : (t * 0.3).truncatingRemainder(dividingBy: .pi / 3)
+    }
+
+    private var bladeOpacity: Double {
         switch kind {
-        case .paused, .stopped, .notInstalled, .connecting: return .primary.opacity(0.4)
-        default: return .primary.opacity(0.9)
+        case .paused, .stopped, .notInstalled, .connecting: return 0.4
+        default: return 0.9
         }
     }
 
@@ -133,15 +153,7 @@ struct DialView: View {
                 }
                 .foregroundStyle(Color.dialWarn)
                 .transition(.scale.combined(with: .opacity)))
-        case .paused:
-            return AnyView(
-                HStack(spacing: 18) {
-                    Capsule().frame(width: 10, height: 52)
-                    Capsule().frame(width: 10, height: 52)
-                }
-                .foregroundStyle(.secondary)
-                .transition(.scale.combined(with: .opacity)))
-        case .connecting, .ready, .found, .working:
+        case .connecting, .paused, .ready, .found, .working:
             return nil
         }
     }
