@@ -82,6 +82,10 @@ func TestLog_AllPrefixes(t *testing.T) {
 			if !lineFormat.MatchString(lines[0]) {
 				t.Errorf("line %q does not match format regex", lines[0])
 			}
+			// Guards the prefix list inside IsLine against drifting.
+			if !IsLine([]byte(lines[0])) {
+				t.Errorf("IsLine(%q) = false", lines[0])
+			}
 		})
 	}
 }

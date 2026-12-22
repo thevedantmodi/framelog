@@ -315,6 +315,12 @@ automatically (`KeepAlive=true`). During that window `catalog.db` still exists f
 last run. Without the socket ping, the menu bar would silently show stale data as if
 everything were fine.
 
+While the socket is down the frontend reads `crash.log` (§8) and shows its reason: the
+first `panic:` or `fatal error:` line, or else the last line. Lines in the §7 log format,
+and anything before them, are ignored; versions up to 0.22.0 also wrote those there. The
+core moves a crash out of `crash.log` as soon as its socket answers, so the reason stays
+visible through a crash loop but is never shown for a later, unrelated stop.
+
 ## 5. Notification / freshness model
 
 No push channel. The frontend polls `status` on a 15-second timer and diffs
@@ -419,6 +425,9 @@ Catalog snapshots (§13) log one of `[BACKUP] catalog snapshot saved: <path> (N 
 `[BACKUP] catalog unchanged since last snapshot: <path>` or
 `[BACKUP] WARN catalog snapshot failed (photo backup and earlier snapshots are not affected): <error>`.
 
+Lines go to `framelog.log` and are echoed to stdout, except when stdout is `crash.log`
+(under launchd), so they never mix with crash output.
+
 Frontend tails this file for the log viewer. No bare `print()` anywhere in the core.
 
 ## 8. File layout on disk
@@ -450,8 +459,16 @@ Frontend tails this file for the log viewer. No bare `print()` anywhere in the c
 └── framelog.sock             ← v2 IPC socket (FL-302)
 
 ~/Library/Logs/Framelog/
-└── crash.log                 ← launchd stdout/stderr; empty in normal operation
+├── crash.log                 ← launchd stdout/stderr: the last crash; empty in normal operation
+└── crash.previous.log        ← earlier crashes, newest last, each under a "===" line with its time
 ```
+
+`crash.log` holds only what bypasses the logger: panics, runtime fatal errors, and the
+error the core exits with. The core moves that to `crash.previous.log` when it next starts
+successfully, or just before it exits with a newer reason. `crash.previous.log` is kept to
+about 1 MB by dropping the oldest crashes; the newest is always kept whole. Ordinary log
+lines found in `crash.log` (written by versions up to 0.22.0) are dropped, since
+`framelog.log` has them.
 
 ## 9. Resolved design decisions
 
