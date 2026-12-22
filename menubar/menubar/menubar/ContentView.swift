@@ -45,7 +45,10 @@ struct ContentView: View {
         .padding(EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 20))
         .frame(width: panelSize.width, height: panelSize.height)
         .clipped()
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            // A menu bar app is rarely the active app, and macOS hides the
+            // tooltips of inactive ones unless the window asks for them.
+            (note.object as? NSWindow)?.allowsToolTipsWhenApplicationIsInactive = true
             status.panelOpened(true)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
@@ -218,15 +221,15 @@ struct HomePage: View {
             if let action = hero.action { mainButton(action) }
             HStack(spacing: 6) {
                 ToolButton(
-                    label: "Import", symbol: "square.and.arrow.down", busy: status.isRunning(.ingest)
+                    label: "Sort inbox", symbol: "square.and.arrow.down", busy: status.isRunning(.ingest)
                 ) { status.run(.ingest) }
                 .disabled(!idle)
-                .help("Import anything waiting in the inbox folder")
-                ToolButton(label: "Exports", symbol: "folder", busy: status.isRunning(.outgest)) {
+                .help("Moves photos from inbox to originals, sorted by date. Cards import on their own.")
+                ToolButton(label: "Sort exports", symbol: "folder", busy: status.isRunning(.outgest)) {
                     status.run(.outgest)
                 }
                 .disabled(!up || s.isPaused)
-                .help("File finished exports from the processed folder")
+                .help("Moves finished exports in processed into folders by year and month")
                 ToolButton(
                     label: s.isPaused ? "Resume" : "Pause",
                     symbol: s.isPaused ? "play" : "pause"

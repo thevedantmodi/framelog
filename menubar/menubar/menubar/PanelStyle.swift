@@ -104,8 +104,9 @@ struct ToolButton: View {
                     }
                 }
                 .frame(height: 18)
-                Text(label).font(.system(size: 12))
+                Text(label).font(.system(size: 12)).fixedSize()
             }
+            .padding(.horizontal, 5)  // longer labels get wider buttons
             .frame(maxWidth: .infinity, minHeight: 52)
         }
         .buttonStyle(GlassButtonStyle(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))

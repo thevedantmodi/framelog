@@ -79,7 +79,7 @@ every photo and video on the card was found, intact, in your library and
 Untitled yet** means something isn't proven safe, with the reason under it, e.g.:
 
 - *files are not in the library yet*: an import failed; check
-  `~/Photos/inbox/failed/` or click **Import**.
+  `~/Photos/inbox/failed/` or click **Sort inbox**.
 - *not on the backup drive yet*, or *This Mac has the only copy*: plug the
   drive in and click **Retry backup**. If the card is still inserted, Framelog
   checks it again afterwards.
@@ -100,8 +100,8 @@ You generally don't need to open the app at all, but here's what's in the panel:
 |---|---|
 | Dial | A ring that fills while a card is copied, imported, backed up and verified. Green: safe to format. Amber: needs you. Dashed: the background daemon isn't running. The menu bar icon is a small version of it. |
 | Rows under the dial | The last card and your backup drive. After a card, how many of its files are on this Mac and on the drive. Click the drive to open your backup in Finder. |
-| Import | Import anything waiting in `~/Photos/inbox/`, without waiting for a card. |
-| Exports | File anything sitting in `processed/`. |
+| Sort inbox | Move anything waiting in `~/Photos/inbox/` to `originals/`, sorted by date, without waiting for a card. |
+| Sort exports | Move finished exports in `processed/` into folders by year and month. |
 | Pause / Resume | Stop all automatic imports and exports (e.g. before you unplug a drive). Nothing is lost; pending work runs once you resume. |
 | Settings → Recent cards | The last ten card checks, each with its receipt. |
 | Settings → Backup drive | Choose an external drive to copy `originals/` to after every import. |
@@ -127,7 +127,7 @@ under **Settings** instead of a silent failure:
 
 | Feature | Needs | If missing |
 |---|---|---|
-| SD card auto-detection + backups | `diskutil`, `rclone` | SD card watching and backups are disabled. You can still drop files into `~/Photos/inbox/` manually and click **Import**. |
+| SD card auto-detection + backups | `diskutil`, `rclone` | SD card watching and backups are disabled. You can still drop files into `~/Photos/inbox/` manually and click **Sort inbox**. |
 | Push-on-AC-power-only | `pmset` | Edit history is pushed to your git remote regardless of power state. |
 | "Don't push while Lightroom is open" | `pgrep` | Edit history is pushed even while Lightroom is open. |
 
@@ -186,7 +186,7 @@ to reinstall the launchd job from scratch.
 **Nothing happens when I insert an SD card.**
 Check for a warning about SD card detection under **Settings** — you may be
 missing `diskutil` or `rclone`. You can still import manually: copy the
-photos into `~/Photos/inbox/` and click **Import**.
+photos into `~/Photos/inbox/` and click **Sort inbox**.
 
 **A photo didn't import.**
 Check `~/Photos/inbox/duplicates/` (it's probably already in your library)
