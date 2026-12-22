@@ -214,6 +214,40 @@ final class ReportingTests: XCTestCase {
             backupNowMessage(["ok": false, "error": "backup_not_configured"]), "No backup drive is set")
     }
 
+    func testIngestNowMessage() {
+        XCTAssertEqual(ingestNowMessage(nil), "Core didn't respond")
+        XCTAssertEqual(
+            ingestNowMessage(["ok": true, "imported": 0, "skipped": 0, "failed": 0]),
+            "Nothing to import")
+        XCTAssertEqual(
+            ingestNowMessage(["ok": true, "imported": 1, "skipped": 0, "failed": 0]),
+            "Imported 1 file")
+        XCTAssertEqual(
+            ingestNowMessage(["ok": true, "imported": 3, "skipped": 1, "failed": 2]),
+            "Imported 3 files · 1 skipped · 2 failed — see log")
+        XCTAssertEqual(
+            ingestNowMessage(["ok": false, "error": "ingest_already_running"]),
+            "Already importing or backing up")
+        XCTAssertEqual(
+            ingestNowMessage(["ok": false, "error": "ingest_paused"]), "Framelog is paused")
+        XCTAssertEqual(
+            ingestNowMessage(["ok": false, "error": "internal_error"]), "Ingest failed — see log")
+    }
+
+    func testOutgestNowMessage() {
+        XCTAssertEqual(outgestNowMessage(nil), "Core didn't respond")
+        XCTAssertEqual(
+            outgestNowMessage(["ok": true, "moved": 0, "skipped": 0, "failed": 0]),
+            "No exports to file")
+        XCTAssertEqual(
+            outgestNowMessage(["ok": true, "moved": 2, "skipped": 0, "failed": 0]), "Filed 2 files")
+        XCTAssertEqual(
+            outgestNowMessage(["ok": false, "error": "outgest_already_running"]),
+            "Already filing exports")
+        XCTAssertEqual(
+            outgestNowMessage(["ok": false, "error": "outgest_paused"]), "Framelog is paused")
+    }
+
     // MARK: Card preview
 
     private func preview(new: Int, inLibrary: Int, checkedAt: String = "2026-11-07T18:00:00Z")

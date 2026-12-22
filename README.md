@@ -285,14 +285,13 @@ framelogd (Go daemon)
 │   └── DNG handling     exiftool -xmp -b extracts embedded XMP to .xmp sidecar
 ├── outgest watcher      fsnotify on processed/; debounce → organise into YYYY/MM/
 ├── backup               rclone copy originals/ → configured backup path, after ingest
-├── trigger poller       polls .ingest_trigger / .outgest_trigger every 2s (v1 IPC)
 └── IPC server           Unix socket (v2 IPC): ingest_now / outgest_now / status / pause / resume / set_backup_path
 
 Framelog.app (Swift menu bar)
 ├── polls catalog.db read-only every 15s (photo count, last import)
 ├── pings Unix socket to detect core alive vs. crashed vs. never installed
 ├── fires UserNotifications on import delta
-└── touches trigger files for Run Ingest / Run Outgest buttons (socket migration pending, see docs/ROADMAP.md)
+└── sends commands over the socket (Run Ingest / Run Outgest, Verify Card, Retry Backup, …)
 ```
 
 See `docs/PROTOCOL.md` for the frozen core↔frontend contract (IPC shapes,

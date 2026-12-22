@@ -55,12 +55,11 @@ var ErrIngestPaused = errors.New("ingest_paused")
 var ErrBackupNotConfigured = errors.New("backup_not_configured")
 
 // Runner is the minimal interface consumers of ingest need. *Pipeline satisfies
-// it. Defined here so packages that depend on ingest behaviour (sdcard, ipc,
-// triggerwatcher) can accept a fake implementation in tests without wiring up a
-// full Pipeline with real exiftool/git/pmset. Paused lets callers that trigger
-// ingest automatically (sdcard, triggerwatcher) check state before consuming a
-// trigger file or copying DCIM contents, rather than losing the signal to a
-// paused RunIngest call.
+// it. Defined here so packages that depend on ingest behaviour (sdcard, ipc)
+// can accept a fake implementation in tests without wiring up a full Pipeline
+// with real exiftool/git/pmset. Paused lets sdcard, which triggers ingest
+// automatically, check state before copying DCIM contents, rather than losing
+// the signal to a paused RunIngest call.
 type Runner interface {
 	RunIngest() (Counts, error)
 	Paused() bool
@@ -123,8 +122,7 @@ func (p *Pipeline) Pause() { p.paused.Store(true) }
 func (p *Pipeline) Resume() { p.paused.Store(false) }
 
 // Paused reports whether the pipeline is currently paused. Checked by
-// triggerwatcher and sdcard before consuming a trigger file or DCIM copy, so
-// automatic triggers don't silently discard work while paused.
+// sdcard before copying from the card, so automatic triggers don't silently discard work while paused.
 func (p *Pipeline) Paused() bool { return p.paused.Load() }
 
 // SetBackupPath updates the backup path at runtime (thread-safe). Overrides

@@ -179,7 +179,7 @@ struct ContentView: View {
         Divider()
 
         // Pause/resume: a single global toggle covering ingest + outgest,
-        // automatic (SD card / trigger file) and manual alike.
+        // automatic (SD card / export watcher) and manual alike.
         Button(status.isPaused ? "Resume Framelog" : "Pause Framelog") {
             status.togglePause()
         }
@@ -192,16 +192,24 @@ struct ContentView: View {
 
         Divider()
 
-        // FL-404: Trigger-file controls. "Requested…" for ~2s — no false confirmation.
-        Button(status.ingestRequested ? "Requested…" : "Run Ingest Now") {
-            status.requestIngest()
+        // FL-404: Manual runs. The core's reply is shown under each button.
+        Button(status.ingestState.isRunning ? "Running Ingest…" : "Run Ingest Now") {
+            status.runIngest()
         }
-        .disabled(status.ingestRequested || status.isPaused)
+        .disabled(status.ingestState.isRunning || status.isPaused)
+        if case .finished(let message) = status.ingestState {
+            Text(message)
+                .foregroundStyle(.secondary)
+        }
 
-        Button(status.outgestRequested ? "Requested…" : "Run Outgest Now") {
-            status.requestOutgest()
+        Button(status.outgestState.isRunning ? "Running Outgest…" : "Run Outgest Now") {
+            status.runOutgest()
         }
-        .disabled(status.outgestRequested || status.isPaused)
+        .disabled(status.outgestState.isRunning || status.isPaused)
+        if case .finished(let message) = status.outgestState {
+            Text(message)
+                .foregroundStyle(.secondary)
+        }
 
         Divider()
 

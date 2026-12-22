@@ -17,5 +17,4 @@ clean: reset
 
 reset:
 	rm -rf ~/Photos/inbox ~/Photos/originals ~/Photos/processed
-	rm -f ~/Photos/catalog.db ~/Photos/framelog.log \
-	      ~/Photos/.ingest_trigger ~/Photos/.outgest_trigger
+	rm -f ~/Photos/catalog.db ~/Photos/framelog.log
