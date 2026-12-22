@@ -129,6 +129,7 @@ never leaves the frontend holding a dead connection.
 {"command": "verify_card"}
 {"command": "backup_now"}
 {"command": "card_history"}
+{"command": "card_report", "id": 12}
 {"command": "set_import_types", "types": [".arw", ".hif", ".mp4"]}
 {"command": "set_import_types", "types": null}
 ```
@@ -145,10 +146,21 @@ camera card — no copy, no import — and replies when it finishes (as long as
 re-reading the card takes). Read-only, so it is allowed while paused. Use it
 after reconnecting the backup drive, or right before formatting.
 
-`card_history` returns the last 10 card reports, newest first, for the menu's Recent
-Cards list: `{"ok": true, "cards": [ …same shape as last_card… ]}`. `cards` is always an
+`card_history` returns the last 10 card reports, newest first, for the panel's Recent
+cards list: `{"ok": true, "cards": [ …same shape as last_card… ]}`. `cards` is always an
 array (`[]` before the first card). Errors: `internal_error`. Read-only; allowed while
 paused. Older daemons answer `unknown_command`; treat that as no history.
+
+`card_report` returns one report with every file on it, for the receipt shown in the
+panel: `{"ok": true, "card": {…same shape as last_card…}, "library_verified": 412,
+"backup_verified": 412, "files": [{"path": "DCIM/100MSDCF/DSC00001.ARW", "size": 41200000,
+"state": "verified", "library": "/Users/me/Photos/originals/…", "detail": ""}, …]}`.
+`files` is always an array, problem files first (states: §10; `detail` says what is wrong).
+The two tallies match the text receipt; `backup_verified` is 0 when no backup drive was
+checked (`backup_state` says why). The reply grows with the card (about 200 bytes per
+file), so read until newline. Errors: `no_report` (unknown id), `internal_error`.
+Read-only; allowed while paused. Older daemons answer `unknown_command`; fall back to
+opening `report_path`.
 
 `backup_now` copies `originals/` to the configured backup drive now (the
 "Retry Backup" action). It shares ingest's running flag, so it returns
@@ -193,7 +205,7 @@ Pause state is in-memory only — it resets to unpaused on every daemon restart
                   "lightroom_check": true},
  "activity": {"phase": "verifying", "volume": "Untitled", "done": 120, "total": 412,
               "current_file": "DSC00120.ARW", "started_at": "2026-11-07T18:03:11Z"},
- "backup": {"pending": false, "last_outcome": "ok", "last_error": "",
+ "backup": {"path": "/Volumes/MyBackupDrive", "pending": false, "last_outcome": "ok", "last_error": "",
             "last_run_at": "2026-11-07T18:01:40Z", "last_success_at": "2026-11-07T18:01:40Z",
             "files_copied": 412, "files_failed": 0, "files_kept": 0},
  "last_card": {"id": 12, "volume_name": "Untitled", "volume_uuid": "0E1D2C3B-…",
@@ -215,6 +227,7 @@ Pause state is in-memory only — it resets to unpaused on every daemon restart
 {"protocol_version": 1, "ok": false, "error": "ingest_paused"}
 {"protocol_version": 1, "ok": false, "error": "outgest_paused"}
 {"protocol_version": 1, "ok": false, "error": "no_card"}
+{"protocol_version": 1, "ok": false, "error": "no_report"}
 {"protocol_version": 1, "ok": false, "error": "card_busy"}
 {"protocol_version": 1, "ok": false, "error": "verify_unavailable"}
 {"protocol_version": 1, "ok": false, "error": "backup_not_configured"}
@@ -233,7 +246,7 @@ the mutex is even attempted, so `ingest_paused`/`outgest_paused` and
 **Degraded-capability surfacing:** `capabilities` reports which optional binaries the
 daemon found at startup (`sd_card_watch`=diskutil, `backup`=rclone, `ac_power_gate`=pmset,
 `lightroom_check`=pgrep). A `false` value means that feature is disabled for this daemon
-run; the frontend shows it in the menu instead of requiring a log tail. Static per daemon
+run; the frontend shows it in the panel's settings instead of requiring a log tail. Static per daemon
 process. `backup_configured` distinguishes "no backup path set" from "backup drive
 unplugged" — both report `backup_drive_mounted: false` but call for different guidance.
 
@@ -247,20 +260,22 @@ which is what an older daemon sends):
   shows it until a `last_card` with a later `finished_at` arrives.
 - `activity` — live progress. `phase` is one of `idle` · `scanning` (quick preview) · `copying` (card → inbox) ·
   `importing` (inbox → originals) · `backing_up` · `verifying`. `total: 0` means
-  unknown (backup doesn't know its total up front). `volume` is set for card phases.
-- `backup` — the most recent `backup_runs` row plus `pending` (see "Automatic backup
+  unknown (a backup knows its total only when it has nothing but this run's imports to
+  copy, not when it is catching up on a missed one). `volume` is set for card phases.
+- `backup` — `path` (the configured backup root, `""` when none; absent from older
+  daemons), the most recent `backup_runs` row, and `pending` (see "Automatic backup
   retry" above; always `false` when no backup is configured, and `false` on an empty
   library). `last_error` is a plain sentence ("Backup drive is full"), not rclone output.
   `files_kept` (absent from older daemons = 0) counts library files that changed after
   they were backed up — typically an editor saving metadata into a JPG. The backup is
   `--immutable`, so it kept the earlier (camera) version; with `last_outcome: "ok"` this is
-  a warning, not a failure, and does not make the backup pending. The menu shows
-  "⚠ N library files were changed by another app — the backup kept the originals";
+  a warning, not a failure, and does not make the backup pending. The panel's settings show
+  "N library files were changed by another app — the backup kept the originals";
   `framelog.log` lists them (`changed in library: <path>`).
 - `last_card` — the newest `card_reports` row. Absent until the first card has been
   verified. `problems` is always an array. `files_reused` (absent from older daemons = 0)
   is how many verified files were confirmed by size and fingerprint instead of re-read;
-  the menu and notification say so instead of claiming "byte-for-byte" for those. Clicking
+  the receipt and notification say so instead of claiming "byte-for-byte" for those. Clicking
   the card notification opens `report_path`.
 
 `verify_card` errors: `no_card` (no removable volume with `DCIM/` or
@@ -281,19 +296,23 @@ to the socket path — returns in microseconds) with the **DB snapshot**:
 
 | Socket | DB | Display |
 |--------|-----|---------|
-| down | missing | "Install Core to get started" |
-| down | exists | "Core restarting…" (launchd recovering from crash) |
-| up | empty | "No photos imported yet" |
-| up | has photos | "N photos · last import: X ago" |
+| down | missing | "Set up Framelog", with Install core |
+| down | exists | "Framelog’s core stopped", with Restart core |
+| up | empty | "Ready for a card", "No photos imported yet" |
+| up | has photos | "Ready for a card", "N photos, last import X ago" |
 
-"Core restarting…" is the key distinction: when `framelogd` crashes, launchd restarts it
+With the core up, more pressing states replace "Ready for a card", in this order: a run in
+progress, paused, a new card's preview, the last card's verdict (while the card is still
+inserted; otherwise 10 minutes if safe, 24 hours if not), a failed or overdue backup.
+
+"Core stopped" is the key distinction: when `framelogd` crashes, launchd restarts it
 automatically (`KeepAlive=true`). During that window `catalog.db` still exists from the
 last run. Without the socket ping, the menu bar would silently show stale data as if
 everything were fine.
 
 ## 5. Notification / freshness model
 
-No push channel. The frontend polls `status` on a 15-second timer and diffs
+No push channel. The frontend polls `status` on a 15-second timer (and once when the panel opens) and diffs
 `last_import` / `photo_count` against the previous poll. If `last_import` advanced, a
 local `UserNotification` fires. This handles SD-card-triggered ingests (which happen
 entirely inside the core with no frontend request).
@@ -308,7 +327,7 @@ values present on the app's first poll seed the comparison and never notify):
 **Do not change the 15-second idle poll interval** without also updating this document and
 verifying the UNUserNotificationCenter throttling does not suppress rapid successive
 notifications. While `activity.phase != "idle"` the frontend polls every **2 seconds**
-so progress in the open menu and the menu bar progress bar moves. Because each phase
+so progress in the open panel and the menu bar icon's ring moves. Because each phase
 goes idle before the next one starts, the frontend treats a run as finished only after
 the core has reported idle for ~4 s (two fast polls), and keeps the 2 s cadence until
 then; after that it drops back to 15 s (immediately if the core stops answering).
@@ -481,7 +500,7 @@ re-hash the library file it points at; when a backup is configured and mounted, 
 caught without a full read. Because `photos` is keyed by content hash, a file counts no
 matter which import put it there (this session, an earlier insert, another card).
 
-**Full vs. incremental.** `verify_card` (the menu's Verify Card Now / Again) is always
+**Full vs. incremental.** `verify_card` (the panel's "Check inserted card") is always
 a **full** check: every card file and every library/backup copy is read and hashed. The
 automatic check after a card run is **incremental**: a media file is not re-read when
 the most recent `card_report_files` row for the same `volume_uuid` and `card_path` is

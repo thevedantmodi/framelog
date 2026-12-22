@@ -265,6 +265,30 @@ func TestCardReport_RoundTrip(t *testing.T) {
 	}
 }
 
+func TestCardReportByID(t *testing.T) {
+	conn := openReportTestDB(t)
+	first, err := InsertCardReport(conn, CardReport{VolumeName: "A"}, []CardReportFile{
+		{CardPath: "DCIM/2.ARW", Size: 2, State: "verified", LibraryPath: "/lib/2.arw"},
+		{CardPath: "DCIM/1.ARW", Size: 1, State: "backup_missing", Detail: "no copy"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InsertCardReport(conn, CardReport{VolumeName: "B"}, []CardReportFile{{CardPath: "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	rep, files, err := CardReportByID(conn, first)
+	if err != nil || rep == nil || rep.VolumeName != "A" || len(files) != 2 {
+		t.Fatalf("CardReportByID = %+v, %v, %v", rep, files, err)
+	}
+	if files[0].LibraryPath != "/lib/2.arw" || files[1].Detail != "no copy" || files[1].Size != 1 {
+		t.Errorf("files = %+v", files)
+	}
+	if rep, files, err := CardReportByID(conn, 99); err != nil || rep != nil || files != nil {
+		t.Errorf("unknown id = %v, %v, %v; want all nil", rep, files, err)
+	}
+}
+
 func TestRecentCardReports(t *testing.T) {
 	conn := openReportTestDB(t)
 	if reps, err := RecentCardReports(conn, 5); err != nil || len(reps) != 0 {

@@ -308,6 +308,7 @@ func (s *statusProvider) Paused() bool { return s.ingestPipeline.Paused() }
 // backup and card-verification history stored in catalog.db.
 type reportProvider struct {
 	tracker        *activity.Tracker
+	backupPath     func() string
 	ingestPipeline *ingest.Pipeline
 	dbConn         *sql.DB
 	// preview returns the mounted card's quick preview; nil when the SD card
@@ -329,8 +330,12 @@ func (r *reportProvider) RecentCards(n int) ([]db.CardReport, error) {
 	return db.RecentCardReports(r.dbConn, n)
 }
 
+func (r *reportProvider) CardReport(id int64) (*db.CardReport, []db.CardReportFile, error) {
+	return db.CardReportByID(r.dbConn, id)
+}
+
 func (r *reportProvider) Backup() (ipc.BackupSummary, error) {
-	sum := ipc.BackupSummary{Pending: r.ingestPipeline.BackupPending()}
+	sum := ipc.BackupSummary{Path: r.backupPath(), Pending: r.ingestPipeline.BackupPending()}
 	last, err := db.LastBackupRun(r.dbConn)
 	if err != nil {
 		return sum, err
@@ -529,7 +534,7 @@ func mainRun() error {
 		dbConn:          dbConn,
 		configSetter:    cs,
 	}
-	reports := &reportProvider{tracker: tracker, ingestPipeline: ingestPipeline, dbConn: dbConn}
+	reports := &reportProvider{tracker: tracker, backupPath: cs.backupPath, ingestPipeline: ingestPipeline, dbConn: dbConn}
 	ipcServer := &ipc.Server{
 		SocketPath:   config.SocketPath,
 		Ingest:       ingestPipeline,

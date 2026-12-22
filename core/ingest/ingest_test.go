@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/thevedantmodi/framelog/core/activity"
@@ -1160,6 +1161,51 @@ func TestRunIngest_ReportsActivity(t *testing.T) {
 	}
 	if ph := p.Activity.Snapshot().Phase; ph != activity.PhaseIdle {
 		t.Errorf("phase after run = %q, want idle", ph)
+	}
+}
+
+// TestRunIngest_BackupTotal: the backup's progress has a total when it only
+// has this run's imports to copy, and none when an earlier backup was missed.
+func TestRunIngest_BackupTotal(t *testing.T) {
+	p, inbox, _ := newPipeline(t, fakeExiftoolScript(testModel, testDate, testLat, testLon))
+	p.Activity = &activity.Tracker{}
+	p.BackupPath = t.TempDir()
+
+	// totalDuringBackup runs an ingest with an rclone that waits until the
+	// test has looked at the live progress.
+	totalDuringBackup := func(photo string) int {
+		t.Helper()
+		release := filepath.Join(t.TempDir(), "go")
+		p.RclonePath = writeFakeBin(t, t.TempDir(), "rclone",
+			"while [ ! -e "+release+" ]; do sleep 0.02; done")
+		if err := os.WriteFile(filepath.Join(inbox, photo), []byte(photo), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { _, err := p.RunIngest(); done <- err }()
+		var snap activity.Snapshot
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if snap = p.Activity.Snapshot(); snap.Phase == activity.PhaseBackingUp {
+				break
+			}
+		}
+		if err := os.WriteFile(release, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if snap.Phase != activity.PhaseBackingUp {
+			t.Fatal("never saw the backup phase")
+		}
+		return snap.Total
+	}
+
+	if n := totalDuringBackup("first.raf"); n != 0 {
+		t.Errorf("never backed up before: total = %d, want 0 (unknown)", n)
+	}
+	if n := totalDuringBackup("second.raf"); n != 1 {
+		t.Errorf("only new imports to copy: total = %d, want 1", n)
 	}
 }
 

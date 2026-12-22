@@ -9,11 +9,11 @@ struct menubarApp: App {
             ContentView()
                 .environmentObject(status)
         } label: {
-            // Icon alone when idle; icon + progress bar during a run, then
-            // icon + ✓ (or ⚠ if the card isn't safe to format) for a minute.
+            // The dial in miniature: its ring fills during a run, then shows
+            // a tick (or a warning if the card isn't safe) for a minute.
             Image(nsImage: menuBarImage(status.menuBarBadge))
-                .accessibilityLabel("Framelog")
+                .accessibilityLabel(menuBarLabel(status.menuBarBadge))
         }
-        .menuBarExtraStyle(.menu)
+        .menuBarExtraStyle(.window)
     }
 }

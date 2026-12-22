@@ -24,7 +24,7 @@ core/         Go module (github.com/thevedantmodi/framelog/core)
   gitops/           git CLI wrapper; pmset AC-power check
   hasher/           SHA-256
   ingest/           RunIngest; concurrency guard (TryAcquire/Release)
-  ipc/              Unix socket server; status/ingest_now/outgest_now
+  ipc/              Unix socket server; one JSON command per connection
   launchd/          plist generation; Install/Uninstall
   logging/          structured logger (PREFIX, fsync on every write)
   nrtmeta/          Sony NonRealTimeMeta XML sidecar parser (XAVC clips)
@@ -38,6 +38,10 @@ core/         Go module (github.com/thevedantmodi/framelog/core)
   xmp/              sidecar writer
   xmpwatcher/       fsnotify watcher for originals/; debounce+commit
 menubar/      Xcode project; Swift menu bar app
+  PanelState.swift    what the panel says (pure, unit-tested)
+  ContentView, CardPages, SettingsPages, DialView, PanelStyle   the drawing
+  DemoStatus.swift    Debug-only fake core: -FramelogDemo YES
+                      [-FramelogDemoState safe] [-FramelogDemoWindow YES]
 docs/         PROTOCOL.md (frozen contract), ROADMAP.md, PHASE5_RUNBOOK.md
 ```
 

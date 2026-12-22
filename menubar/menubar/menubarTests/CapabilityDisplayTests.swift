@@ -3,32 +3,6 @@ import XCTest
 @testable import menubar
 
 final class CapabilityDisplayTests: XCTestCase {
-    // MARK: backupStatusLine
-
-    func testBackup_rcloneMissingWinsOverEverything() {
-        XCTAssertEqual(
-            backupStatusLine(rcloneAvailable: false, configured: true, mounted: true),
-            "Backup off — rclone not installed")
-    }
-
-    func testBackup_notConfigured() {
-        XCTAssertEqual(
-            backupStatusLine(rcloneAvailable: true, configured: false, mounted: false),
-            "Backup not set up")
-    }
-
-    func testBackup_configuredAndMounted() {
-        XCTAssertEqual(
-            backupStatusLine(rcloneAvailable: true, configured: true, mounted: true),
-            "Backup drive connected")
-    }
-
-    func testBackup_configuredButUnplugged() {
-        XCTAssertEqual(
-            backupStatusLine(rcloneAvailable: true, configured: true, mounted: false),
-            "Backup drive not connected")
-    }
-
     // MARK: capabilityWarnings
 
     func testWarnings_allCapabilitiesPresent() {
@@ -45,7 +19,7 @@ final class CapabilityDisplayTests: XCTestCase {
             "ac_power_gate": false, "lightroom_check": false,
         ]
         let warnings = capabilityWarnings(caps)
-        // backup is deliberately absent — it has the dedicated backup line.
+        // backup is deliberately absent — the backup row says it.
         XCTAssertEqual(warnings, [
             "SD card detection off — diskutil missing",
             "AC-power check off — pmset missing",

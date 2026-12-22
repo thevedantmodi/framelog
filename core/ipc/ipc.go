@@ -88,6 +88,9 @@ type ReportProvider interface {
 	LastCard() (*db.CardReport, error)
 	// RecentCards returns up to n card reports, newest first.
 	RecentCards(n int) ([]db.CardReport, error)
+	// CardReport returns one report with its per-file rows, or a nil
+	// report when the id does not exist.
+	CardReport(id int64) (*db.CardReport, []db.CardReportFile, error)
 	// CardPreview is the quick "what's new" result for the mounted card,
 	// or nil when no card is mounted (or none has been scanned).
 	CardPreview() *cardverify.Preview
@@ -129,6 +132,9 @@ type BackupRunner interface {
 
 // BackupSummary is the "backup" object in the status response.
 type BackupSummary struct {
+	// Path is the configured backup root ("" = not configured), so the
+	// frontend can name the drive.
+	Path string `json:"path"`
 	// Pending is true when the library may not be fully on the configured
 	// backup drive: the last attempt failed, the drive was missing, or no
 	// backup has run since the destination was set. False when backup is
@@ -187,6 +193,43 @@ func NewCardSummary(r db.CardReport) CardSummary {
 		CaptureFirst: r.CaptureFirst, CaptureLast: r.CaptureLast,
 		BackupState: r.BackupState, Problems: problems, ReportPath: r.ReportPath,
 	}
+}
+
+// CardFile is one file of a card_report response.
+type CardFile struct {
+	Path    string `json:"path"` // relative to the card's root
+	Size    int64  `json:"size"`
+	State   string `json:"state"`   // PROTOCOL.md §10 file states
+	Library string `json:"library"` // library path, "" when not in the library
+	Detail  string `json:"detail"`  // what is wrong, "" when verified
+}
+
+// newCardReportResp builds the card_report response. Problem files come
+// first, as on the text receipt.
+func newCardReportResp(r db.CardReport, files []db.CardReportFile) cardReportResp {
+	resp := cardReportResp{ProtocolVersion: 1, OK: true, Card: NewCardSummary(r),
+		LibraryVerified: r.FilesTotal, Files: make([]CardFile, 0, len(files))}
+	var fine []CardFile
+	for _, f := range files {
+		cf := CardFile{Path: f.CardPath, Size: f.Size, State: f.State, Library: f.LibraryPath, Detail: f.Detail}
+		switch f.State {
+		case cardverify.StateVerified, cardverify.StateIgnored:
+			fine = append(fine, cf)
+		default:
+			resp.Files = append(resp.Files, cf)
+		}
+		switch f.State {
+		case cardverify.StateNotInLibrary, cardverify.StateLibraryMissing,
+			cardverify.StateLibraryMismatch, cardverify.StateCardUnreadable:
+			resp.LibraryVerified--
+		}
+	}
+	resp.Files = append(resp.Files, fine...)
+	switch r.BackupState {
+	case cardverify.BackupVerified, cardverify.BackupIncomplete:
+		resp.BackupVerified = r.FilesVerified
+	}
+	return resp
 }
 
 // Server accepts connections on a Unix domain socket and dispatches one
@@ -278,6 +321,8 @@ type request struct {
 	// Types is used by set_import_types. A pointer so a missing or null
 	// "types" (reset to defaults) is distinguishable from [] (rejected).
 	Types *[]string `json:"types,omitempty"`
+	// ID is the report id for card_report.
+	ID int64 `json:"id,omitempty"`
 }
 
 // Per-command response structs — separate types so each command gets exactly
@@ -355,6 +400,18 @@ type verifyCardOKResp struct {
 // cardHistoryLimit caps card_history: the menu shows the last few cards; the
 // receipts folder has the rest.
 const cardHistoryLimit = 10
+
+type cardReportResp struct {
+	ProtocolVersion int         `json:"protocol_version"`
+	OK              bool        `json:"ok"`
+	Card            CardSummary `json:"card"`
+	// LibraryVerified / BackupVerified count the card's media files proven
+	// in each place; the same tallies as the text receipt. BackupVerified is
+	// 0 when no backup drive was checked (card.backup_state says why).
+	LibraryVerified int        `json:"library_verified"`
+	BackupVerified  int        `json:"backup_verified"`
+	Files           []CardFile `json:"files"`
+}
 
 type cardHistoryResp struct {
 	ProtocolVersion int           `json:"protocol_version"`
@@ -558,6 +615,23 @@ func (s *Server) handleConn(conn net.Conn) {
 			cards = append(cards, NewCardSummary(r))
 		}
 		s.writeResp(conn, cardHistoryResp{ProtocolVersion: 1, OK: true, Cards: cards})
+
+	case "card_report":
+		if s.Reports == nil {
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "internal_error"})
+			return
+		}
+		rep, files, err := s.Reports.CardReport(req.ID)
+		if err != nil {
+			s.Logger.Log(logging.PrefixCore, fmt.Sprintf("ipc card_report: %v", err))
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "internal_error"})
+			return
+		}
+		if rep == nil {
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "no_report"})
+			return
+		}
+		s.writeResp(conn, newCardReportResp(*rep, files))
 
 	case "backup_now":
 		if s.Backup == nil {

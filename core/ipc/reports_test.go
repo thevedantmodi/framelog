@@ -3,6 +3,7 @@ package ipc
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ type fakeReports struct {
 	cardErr   error
 	history   []db.CardReport
 	histErr   error
+	files     []db.CardReportFile
 }
 
 func (f *fakeReports) Activity() activity.Snapshot       { return f.act }
@@ -33,6 +35,15 @@ func (f *fakeReports) RecentCards(n int) ([]db.CardReport, error) {
 		return f.history[:n], f.histErr
 	}
 	return f.history, f.histErr
+}
+
+func (f *fakeReports) CardReport(id int64) (*db.CardReport, []db.CardReportFile, error) {
+	for _, r := range f.history {
+		if r.ID == id {
+			return &r, f.files, f.histErr
+		}
+	}
+	return nil, nil, f.histErr
 }
 
 type fakeCard struct {
@@ -293,5 +304,58 @@ func TestCardHistory_ErrorIsInternal(t *testing.T) {
 	m := dial(t, s.SocketPath, "card_history")
 	if m["ok"] != false || m["error"] != "internal_error" {
 		t.Errorf("card_history = %v", m)
+	}
+}
+
+func TestCardReport(t *testing.T) {
+	fr := &fakeReports{
+		history: []db.CardReport{{ID: 9, VolumeName: "Untitled", FilesTotal: 4, FilesVerified: 2, BackupState: "incomplete"}},
+		files: []db.CardReportFile{
+			{CardPath: "DCIM/A.ARW", Size: 10, State: "verified", LibraryPath: "/lib/a.arw"},
+			{CardPath: "DCIM/B.ARW", Size: 11, State: "backup_missing", LibraryPath: "/lib/b.arw", Detail: "no copy"},
+			{CardPath: "DCIM/C.ARW", Size: 12, State: "library_mismatch", Detail: "size differs"},
+			{CardPath: "DCIM/D.ARW", Size: 13, State: "verified", LibraryPath: "/lib/d.arw"},
+		},
+	}
+	s := startReportServer(t, fr, nil, nil)
+	m := dialJSON(t, s.SocketPath, `{"command":"card_report","id":9}`)
+	if m["ok"] != true || m["library_verified"] != float64(3) || m["backup_verified"] != float64(2) {
+		t.Fatalf("card_report = %v", m)
+	}
+	files := m["files"].([]any)
+	var order []string
+	for _, f := range files {
+		order = append(order, f.(map[string]any)["path"].(string))
+	}
+	want := []string{"DCIM/B.ARW", "DCIM/C.ARW", "DCIM/A.ARW", "DCIM/D.ARW"} // problems first
+	if !slices.Equal(order, want) {
+		t.Errorf("order = %v, want %v", order, want)
+	}
+	if first := files[0].(map[string]any); first["state"] != "backup_missing" ||
+		first["library"] != "/lib/b.arw" || first["detail"] != "no copy" || first["size"] != float64(11) {
+		t.Errorf("first file = %v", first)
+	}
+}
+
+func TestCardReport_NoBackupCountsZero(t *testing.T) {
+	fr := &fakeReports{history: []db.CardReport{{ID: 1, FilesTotal: 1, FilesVerified: 1, BackupState: "drive_missing"}}}
+	s := startReportServer(t, fr, nil, nil)
+	m := dialJSON(t, s.SocketPath, `{"command":"card_report","id":1}`)
+	if m["library_verified"] != float64(1) || m["backup_verified"] != float64(0) {
+		t.Errorf("card_report = %v", m)
+	}
+	if files, ok := m["files"].([]any); !ok || len(files) != 0 {
+		t.Errorf("files should be an empty array, got %#v", m["files"])
+	}
+}
+
+func TestCardReport_Errors(t *testing.T) {
+	s := startReportServer(t, &fakeReports{}, nil, nil)
+	if m := dialJSON(t, s.SocketPath, `{"command":"card_report","id":3}`); m["error"] != "no_report" {
+		t.Errorf("missing id = %v", m)
+	}
+	s = startReportServer(t, &fakeReports{histErr: errors.New("db gone")}, nil, nil)
+	if m := dialJSON(t, s.SocketPath, `{"command":"card_report","id":3}`); m["error"] != "internal_error" {
+		t.Errorf("db error = %v", m)
 	}
 }

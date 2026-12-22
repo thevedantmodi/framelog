@@ -26,7 +26,7 @@ will start automatically every time you log in.
    page and download the latest `Framelog-<version>.dmg`.
 2. Open the DMG and drag `Framelog.app` to `Applications`.
 3. Open `Framelog.app` from `Applications`. It appears in the menu bar.
-4. Click the menu bar icon → **Install Core…**.
+4. Click the menu bar icon → **Install core**.
 
 > **First-launch warning:** Framelog isn't signed with an Apple Developer
 > ID (that costs $99/year, and this is a personal project). macOS will warn
@@ -61,7 +61,7 @@ Once installed, Framelog runs itself:
    the export and files it into `processed/YYYY/MM/`.
 5. **(Optional) Back up automatically.** If you've set a backup drive (see
    below), every import is copied there too. If a backup fails (drive full,
-   unplugged, read-only), the menu says why, you get a notification, and
+   unplugged, read-only), the panel says why, you get a notification, and
    the next import retries it — or click **Retry Backup**.
 6. **Know when the card is safe to format.** After every card import,
    Framelog re-reads every photo and video on the card and checks it
@@ -73,67 +73,61 @@ Once installed, Framelog runs itself:
 
 ### Is it safe to format my card?
 
-Look at the card line in the menu: **✓ Untitled: safe to format** means
+Click the menu bar icon. A green ring and **Untitled is safe to format** means
 every photo and video on the card was found, intact, in your library and
-(if you set one up) on your backup drive. **✗ … don't format yet** means
-something isn't proven safe; hover it for the reasons, e.g.:
+(if you set one up) on your backup drive. An amber ring and **Don’t format
+Untitled yet** means something isn't proven safe, with the reason under it, e.g.:
 
-- *files are not in the library yet* — an import failed; check
-  `~/Photos/inbox/failed/` or click **Run Ingest Now**.
-- *not on the backup drive yet* — click **Retry Backup**, then
-  **Verify Card Now**.
-- *Backup drive is not connected* — plug it in, then **Verify Card Now**.
-- *a type Framelog doesn't import* — something unexpected is on the card;
+- *files are not in the library yet*: an import failed; check
+  `~/Photos/inbox/failed/` or click **Import**.
+- *not on the backup drive yet*, or *This Mac has the only copy*: plug the
+  drive in and click **Retry backup**. If the card is still inserted, Framelog
+  checks it again afterwards.
+- *a type Framelog doesn't import*: something unexpected is on the card;
   copy it off by hand before formatting.
 
-**Verify Card Now** re-checks whatever card is inserted without
-re-importing it — handy right before you format, or after plugging the
-backup drive back in. Always format in the camera, not on the Mac.
+**Open receipt** shows the proof: how many files are on this Mac and on the
+drive, then every file by name. Click a file to see its name in your library,
+or **Problems** to see only the ones that need you.
 
-You generally don't need to open the menu bar app at all — but here's what's
-in it:
+**Check inserted card** (under **More → Recent cards**) re-reads whatever card
+is inserted without re-importing it, handy right before you format. Always
+format in the camera, not on the Mac.
 
-| Menu item | What it does |
+You generally don't need to open the app at all, but here's what's in the panel:
+
+| Where | What it does |
 |---|---|
-| Status line | Photo count and how long ago the last import happened. See below for what the different messages mean. |
-| Activity line | Live progress while a card is copying, importing, backing up, or being verified (e.g. "Verifying Untitled… 120 of 412"). |
-| Card line (✓/✗) | The last card's verdict. Its submenu shows what was copied (file count, size, types, camera, new vs. already imported), where it's verified, any problems, and **Open Card Report**. |
-| Verify Card Now | Re-check the inserted card end to end without re-importing it. |
-| New-files line | While a card is in: how many files are new, how many are already imported, and anything skipped. |
-| File Types | Choose which camera file types are imported (all known types are on by default). Switch off, say, JPEG if you only keep RAW; add your own extension with **Add File Type…**. A type you switch off is skipped and noted on the card report; it doesn't stop the card being "safe to format", because you chose it. |
-| Backup line | Whether a backup drive is configured and connected, and when the last successful backup ran. A ⚠ line explains a failed or pending backup. |
-| Retry Backup | Shown when a backup failed or is pending — copies the library to the drive now. |
-| ⚠ warnings | Shown if an optional feature (SD card detection, backups, etc.) is unavailable — see [Optional features](#optional-features-and-what-happens-without-them) below. |
-| Launch at Login | Whether the menu bar app itself opens automatically at login. |
-| Pause/Resume Framelog | Temporarily stop all automatic imports/exports (e.g. before you unplug a drive). Nothing is lost — pending work runs once you resume. |
-| Run Ingest Now | Manually trigger an import, without waiting for a card insert. |
-| Run Outgest Now | Manually trigger filing of anything sitting in `processed/`. |
-| Install Core… | Installs/reinstalls the background daemon. Use this after updating the app. |
-| Restart Core | Restarts the daemon without a full reinstall — use this if it seems stuck. |
-| Set Git Remote… | Point the `originals/` history at a remote git repo (e.g. GitHub) so your edit history is backed up off your Mac too. |
-| Open Log File | Opens the daemon's log for troubleshooting. |
-| Set Backup Drive… | Choose an external drive to automatically copy `originals/` to after every import. |
-| Run Setup | Re-registers login item + notification permissions, if either got reset. |
-| Quit Framelog | Quits the menu bar app only. The background daemon keeps running — your imports/exports still happen even with the menu bar app closed. |
+| Dial | A ring that fills while a card is copied, imported, backed up and verified. Green: safe to format. Amber: needs you. Dashed: the background daemon isn't running. The menu bar icon is a small version of it. |
+| Rows under the dial | The last card and your backup drive. After a card, how many of its files are on this Mac and on the drive. |
+| Import | Import anything waiting in `~/Photos/inbox/`, without waiting for a card. |
+| Exports | File anything sitting in `processed/`. |
+| Pause / Resume | Stop all automatic imports and exports (e.g. before you unplug a drive). Nothing is lost; pending work runs once you resume. |
+| More → Recent cards | The last ten card checks, each with its receipt. |
+| More → Backup drive | Choose an external drive to copy `originals/` to after every import. |
+| More → File types | Choose which camera file types are imported (all known types are on by default). Add your own extension with **Add type**. A type you switch off is skipped and noted on the receipt; it doesn't stop the card being "safe to format", because you chose it. |
+| More → Launch at Login | Whether the app opens automatically at login. |
+| More → Git remote | Point the `originals/` history at a remote git repo so your edit history is backed up off your Mac too. |
+| More → Open log | Opens the daemon's log for troubleshooting. |
+| More → Receipts folder | The plain-text receipts, one per checked card. |
+| More → Run setup | Re-registers the login item and notification permission, if either got reset. |
+| More → Restart core | Restarts the daemon; use this if it seems stuck. |
+| More → Reinstall core | Installs the background daemon again from this app. |
+| More → Quit | Quits the app only. The background daemon keeps running, so imports still happen. |
 
-### What the status line means
-
-| Status line | Meaning |
-|---|---|
-| "Install Core to get started" | The daemon has never been installed. Click **Install Core…**. |
-| "Core restarting…" | The daemon crashed and macOS is automatically restarting it. If this doesn't clear within a few seconds, open the log file. |
-| "No photos imported yet" | Daemon is running, nothing has come through yet. |
-| "N photos · last import: X ago" | Normal operation. |
+The panel follows your Mac's light or dark setting. Warnings about missing
+[optional features](#optional-features-and-what-happens-without-them) are at the
+top of **More**.
 
 ### Optional features and what happens without them
 
 Two things (`exiftool`, `git`) are required — the daemon won't start
-without them. Everything else degrades gracefully; you'll see a warning (⚠)
-in the menu bar instead of a silent failure:
+without them. Everything else degrades gracefully; you'll see a warning
+under **More** instead of a silent failure:
 
 | Feature | Needs | If missing |
 |---|---|---|
-| SD card auto-detection + backups | `diskutil`, `rclone` | SD card watching and backups are disabled. You can still drop files into `~/Photos/inbox/` manually and click **Run Ingest Now**. |
+| SD card auto-detection + backups | `diskutil`, `rclone` | SD card watching and backups are disabled. You can still drop files into `~/Photos/inbox/` manually and click **Import**. |
 | Push-on-AC-power-only | `pmset` | Edit history is pushed to your git remote regardless of power state. |
 | "Don't push while Lightroom is open" | `pgrep` | Edit history is pushed even while Lightroom is open. |
 
@@ -183,16 +177,16 @@ your installed rclone, and `-keep` to keep the sandbox afterwards.
 
 ## Troubleshooting
 
-**"Core restarting…" won't go away.**
-Click **Open Log File** and look at the last few lines. Also check
+**"Framelog’s core stopped" won't go away.**
+Click **More → Open log** and look at the last few lines. Also check
 `~/Library/Logs/Framelog/crash.log` — if it has anything in it, that's the
-crash reason. Try **Restart Core**; if that doesn't help, **Install Core…**
+crash reason. Try **Restart core**; if that doesn't help, **More → Reinstall core**
 to reinstall the launchd job from scratch.
 
 **Nothing happens when I insert an SD card.**
-Check for the ⚠ warning about SD card detection in the menu — you may be
+Check for a warning about SD card detection under **More** — you may be
 missing `diskutil` or `rclone`. You can still import manually: copy the
-photos into `~/Photos/inbox/` and click **Run Ingest Now**.
+photos into `~/Photos/inbox/` and click **Import**.
 
 **A photo didn't import.**
 Check `~/Photos/inbox/duplicates/` (it's probably already in your library)

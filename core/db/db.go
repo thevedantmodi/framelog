@@ -432,12 +432,44 @@ func LastCardReport(db *sql.DB) (*CardReport, error) {
 
 // RecentCardReports returns up to n card reports, newest first.
 func RecentCardReports(db *sql.DB, n int) ([]CardReport, error) {
+	return queryCardReports(db, "ORDER BY id DESC LIMIT ?", n)
+}
+
+// CardReportByID returns one card report with its per-file rows in the order
+// they were checked, or a nil report when id does not exist.
+func CardReportByID(db *sql.DB, id int64) (*CardReport, []CardReportFile, error) {
+	reps, err := queryCardReports(db, "WHERE id = ?", id)
+	if err != nil || len(reps) == 0 {
+		return nil, nil, err
+	}
+	rows, err := db.Query(`
+SELECT card_path, size, hash, library_path, backup_path, state, detail
+FROM card_report_files WHERE report_id = ? ORDER BY rowid`, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var files []CardReportFile
+	for rows.Next() {
+		var size sql.NullInt64
+		var path, hash, lib, bak, state, detail sql.NullString
+		if err := rows.Scan(&path, &size, &hash, &lib, &bak, &state, &detail); err != nil {
+			return nil, nil, err
+		}
+		files = append(files, CardReportFile{CardPath: path.String, Size: size.Int64, Hash: hash.String,
+			LibraryPath: lib.String, BackupPath: bak.String, State: state.String, Detail: detail.String})
+	}
+	return &reps[0], files, rows.Err()
+}
+
+// queryCardReports runs the card_reports SELECT with the given tail clause.
+func queryCardReports(db *sql.DB, tail string, arg any) ([]CardReport, error) {
 	rows, err := db.Query(`
 SELECT id, volume_name, volume_uuid, started_at, finished_at, files_total, bytes_total,
        files_verified, files_problem, COALESCE(files_ignored, 0), files_new, files_existing,
        COALESCE(files_reused, 0), file_types, camera_models, capture_first, capture_last,
        backup_state, safe_to_format, problems, report_path
-FROM card_reports ORDER BY id DESC LIMIT ?`, n)
+FROM card_reports `+tail, arg)
 	if err != nil {
 		return nil, err
 	}
