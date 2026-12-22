@@ -94,6 +94,24 @@ don't stop a card from being "safe to format".
 └── framelog.log            the log
 ```
 
+### How files are named
+
+Imported files are renamed to the date and time they were taken, plus a short code:
+
+```
+DSC00120.ARW  →  20261107_180311_3fa9c21b.arw
+                 date     time   code
+```
+
+This one was taken on 7 November 2026 at 18:03:11. The code comes from the file's
+contents, so two shots from the same second get different names. The original
+camera name is listed on the card's receipt.
+
+Exports keep the name you give them. Leave the date, time and code in the name so
+Framelog can match the export to its original.
+
+### If you lose the catalog
+
 The catalog is saved to your backup drive too. If you lose it or move to a new
 Mac, see [Restoring the catalog](docs/RESTORE_CATALOG.md).
 
