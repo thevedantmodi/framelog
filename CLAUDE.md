@@ -47,6 +47,8 @@ menubar/      Xcode project; Swift menu bar app
   DemoStatus.swift    Debug-only fake core: -FramelogDemo YES
                       [-FramelogDemoState safe] [-FramelogDemoWindow YES]
 docs/         PROTOCOL.md (frozen contract), ROADMAP.md, PHASE5_RUNBOOK.md
+              RESTORE_CATALOG.md (user guide), DEVELOPING.md (build, sim); keep
+              README.md short and for users, details go in these
 ```
 
 ## The three contracts you must not break
