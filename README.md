@@ -5,11 +5,19 @@
 **Keeps your photos organized, so you can keep shooting.**
 
 Framelog lives in your Mac's menu bar. Insert a card and it imports your new
-photos and videos, organizes them cleanly, backs them up to a drive you choose,
-and performs a correctness check against the card.
+photos and videos, files them by date, and backs them up to a drive you choose.
+Then it checks them against the card and tells you whether the card is
+**safe to format**.
+
+[Install](#install) · [How it works](#how-it-works) ·
+[Is my card safe to format?](#is-my-card-safe-to-format) ·
+[Release notes](https://github.com/thevedantmodi/framelog/releases)
 
 ## Why Framelog
 
+- **Format without worrying.** Framelog checks the contents of your files, not
+  just their names or how many there are. Every card gets a receipt showing where
+  each file went.
 - **Import without sorting.** Insert the card, sit back, and relax. New files are
   filed by date, ones you already have are skipped, and each file is given an
   informative name:
@@ -17,9 +25,6 @@ and performs a correctness check against the card.
   ```
   YYYYMMDD_HHMMSS_<8-character-hash>
   ```
-- **Format without worrying.** Framelog checks the contents of your files, not
-  just their names or how many there are. Every card gets a receipt showing where
-  each file went.
 - **Keep a second copy.** Choose an external drive and every import is backed up
   to it. Changing or deleting a photo on your Mac never changes its backup. (Only
   **Remove photos** can, if you ask it to.)
@@ -44,7 +49,8 @@ cameras, plus DNG, JPEG, HEIF and video. Need another type? Add it in
 
 ## Install
 
-Framelog needs macOS 26.4 or later.
+Framelog needs a Mac with Apple silicon (M1 or later), macOS 26.4 or later, and
+[Homebrew](https://brew.sh).
 
 ```bash
 brew tap thevedantmodi/framelog
