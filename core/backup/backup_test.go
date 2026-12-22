@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thevedantmodi/framelog/core/config"
+	"github.com/thevedantmodi/framelog/core/rclonerun"
 )
 
 // writeFakeBin creates dir/<name> as an executable shell script running body.
@@ -68,7 +71,8 @@ func TestSync_Success(t *testing.T) {
 	}
 	got := strings.TrimSpace(string(raw))
 	wantParts := []string{"copy", originals, filepath.Join(backupPath, "originals"),
-		"--immutable", "--modify-window " + ModifyWindow}
+		"--immutable", "--modify-window " + ModifyWindow,
+		"--exclude " + config.PartialGlob, rclonerun.NoInplace}
 	for _, part := range wantParts {
 		if !strings.Contains(got, part) {
 			t.Errorf("rclone args %q does not contain %q", got, part)

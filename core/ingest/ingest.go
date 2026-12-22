@@ -18,11 +18,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/thevedantmodi/framelog/core/activity"
@@ -105,6 +107,9 @@ type Pipeline struct {
 	// is deliberate — transient failures deserve retries, and a truly
 	// poisoned file just takes one more cycle to reach quarantine.
 	failCounts map[string]int
+	// swept is set once leftovers of an earlier, killed process have been
+	// removed (sweepPartials). Guarded by the running flag, not mu.
+	swept bool
 }
 
 // maxImportAttempts is how many failed ImportFile attempts a source file gets
@@ -254,17 +259,18 @@ func (p *Pipeline) ImportFile(srcPath, batchID string) (Result, error) {
 	dest := filepath.Join(destDir, filename)
 
 	// 6. Mkdir.
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
+	if err := mkdirAllSync(destDir, p.OriginalsPath); err != nil {
 		return p.fail(srcPath, fmt.Errorf("mkdir %s: %w", destDir, err))
 	}
 
 	// 7. Copy (not rename/move — source stays in inbox until step 9 succeeds).
-	// Suppress the watcher before writing: fsnotify delivers the event moments
-	// after the write, so registering afterwards would race.
-	if p.OnFileWritten != nil {
-		p.OnFileWritten(dest)
-	}
-	if err := copyFile(srcPath, dest); err != nil {
+	// Suppress the watcher before dest appears: fsnotify delivers the event
+	// moments after the rename, so registering afterwards would race.
+	if err := copyFile(srcPath, dest, func() {
+		if p.OnFileWritten != nil {
+			p.OnFileWritten(dest)
+		}
+	}); err != nil {
 		return p.fail(srcPath, fmt.Errorf("copy to %s: %w", dest, err))
 	}
 
@@ -275,7 +281,7 @@ func (p *Pipeline) ImportFile(srcPath, batchID string) (Result, error) {
 	// Best-effort: a failed sidecar copy must not fail an otherwise good import.
 	if sidecarPath != "" {
 		destSidecar := strings.TrimSuffix(dest, filepath.Ext(dest)) + config.NRTMetaExtension
-		if err := copyFile(sidecarPath, destSidecar); err != nil {
+		if err := copyFile(sidecarPath, destSidecar, nil); err != nil {
 			p.Logger.Log(logging.PrefixIngest,
 				fmt.Sprintf("WARN could not copy sidecar %s: %v", filepath.Base(sidecarPath), err))
 		}
@@ -324,17 +330,19 @@ func (p *Pipeline) ImportFile(srcPath, batchID string) (Result, error) {
 
 	// 10. Source removal — only reached when every prior step succeeded. The
 	// NonRealTimeMeta sidecar goes with the clip: nothing else in the pipeline
-	// picks up .xml files, so one left behind would sit in inbox/ forever.
-	if err := removeFile(srcPath); err != nil {
-		// Non-fatal: import is complete; log the cleanup failure and move on.
-		p.Logger.Log(logging.PrefixIngest,
-			fmt.Sprintf("WARN could not remove source %s: %v", filepath.Base(srcPath), err))
-	}
+	// picks up .xml files, so one left behind would sit in inbox/ forever. It
+	// is removed first: if the process dies in between, the clip is still there
+	// for the next run to park as a duplicate, and nothing is orphaned.
 	if sidecarPath != "" {
 		if err := removeFile(sidecarPath); err != nil && !os.IsNotExist(err) {
 			p.Logger.Log(logging.PrefixIngest,
 				fmt.Sprintf("WARN could not remove sidecar %s: %v", filepath.Base(sidecarPath), err))
 		}
+	}
+	if err := removeFile(srcPath); err != nil {
+		// Non-fatal: import is complete; log the cleanup failure and move on.
+		p.Logger.Log(logging.PrefixIngest,
+			fmt.Sprintf("WARN could not remove source %s: %v", filepath.Base(srcPath), err))
 	}
 
 	return ResultImported, nil
@@ -452,6 +460,12 @@ func (p *Pipeline) RunIngest() (Counts, error) {
 	if err := db.InitDB(p.DB); err != nil {
 		return Counts{}, fmt.Errorf("ingest: InitDB: %w", err)
 	}
+	p.sweepPartials()
+
+	// Asked before importing: afterwards the new photos themselves are ahead
+	// of the last backup, which says nothing about earlier runs.
+	backupPath := p.getBackupPath()
+	pending := backupPath != "" && p.backupPending(backupPath)
 
 	// Collect supported files; sort for deterministic order matching Python's
 	// sorted(rglob(...)).
@@ -511,14 +525,13 @@ func (p *Pipeline) RunIngest() (Counts, error) {
 	}
 
 	// Backup: runs when something was imported, or when an earlier backup
-	// is still outstanding (failed, drive was unplugged, or the destination
-	// changed) — so a failed backup is retried by the next ingest instead of
+	// is still outstanding (failed, interrupted, drive was unplugged, or the
+	// destination changed) — so a failed backup is retried by the next ingest instead of
 	// waiting for new photos. Deliberately independent of the git
 	// commit/push block above — git only tracks XMP sidecars; the photo
 	// bytes are safe in originals/ as soon as the import loop finishes,
 	// regardless of AC power or push outcome.
-	if backupPath := p.getBackupPath(); backupPath != "" {
-		pending := p.backupPending(backupPath)
+	if backupPath != "" {
 		if counts.Imported > 0 || pending {
 			// With nothing left over from before, this run copies exactly
 			// what was just imported, so progress has a total. After a
@@ -579,6 +592,7 @@ func (p *Pipeline) RunBackup() (db.BackupRun, error) {
 	if err := db.InitDB(p.DB); err != nil {
 		return db.BackupRun{}, fmt.Errorf("backup: InitDB: %w", err)
 	}
+	p.sweepPartials()
 	return p.runBackup(backupPath, 0), nil
 }
 
@@ -596,19 +610,40 @@ func (p *Pipeline) BackupPending() bool {
 		n, cerr := db.PhotoCount(p.DB)
 		return err == nil && cerr == nil && n > 0
 	}
-	return last.Outcome != db.BackupOK || last.Destination != backupPath
+	return p.behind(*last, backupPath)
+}
+
+// behind reports whether the library may hold photos that last did not copy
+// to backupPath: it failed, went elsewhere, or a photo was imported after it
+// started. The last case is a daemon killed between importing and finishing
+// the backup — a killed backup leaves no backup_runs row of its own.
+//
+// Timestamps have one-second resolution. An import in the very second the last
+// backup started counts as covered, since that is what every normal run looks
+// like. Import times in the future (the clock was wrong once) are ignored
+// rather than leaving the backup pending until that date.
+func (p *Pipeline) behind(last db.BackupRun, backupPath string) bool {
+	if last.Outcome != db.BackupOK || last.Destination != backupPath {
+		return true
+	}
+	newest, err := db.LastImport(p.DB)
+	if err != nil {
+		return false
+	}
+	imported, err1 := time.Parse(time.RFC3339, newest)
+	started, err2 := time.Parse(time.RFC3339, last.StartedAt)
+	return err1 == nil && err2 == nil && imported.After(started) && !imported.After(time.Now())
 }
 
 // backupPending reports whether the library may not be fully on the backup
-// drive at backupPath: no backup has ever been recorded, the last attempt
-// did not succeed, or it went to a different destination.
+// drive at backupPath: no backup has ever been recorded, or behind says so.
 func (p *Pipeline) backupPending(backupPath string) bool {
 	last, err := db.LastBackupRun(p.DB)
 	if err != nil {
 		p.Logger.Log(logging.PrefixBackup, fmt.Sprintf("WARN could not read backup history: %v", err))
 		return false
 	}
-	return last == nil || last.Outcome != db.BackupOK || last.Destination != backupPath
+	return last == nil || p.behind(*last, backupPath)
 }
 
 // maxLoggedBackupFailures caps how many individual failed files a backup
@@ -661,8 +696,10 @@ func (p *Pipeline) runBackup(backupPath string, expected int) db.BackupRun {
 		kept = res.KeptObjects()
 		run.FilesKept = len(kept)
 		run.FilesFailed = len(res.WithoutKept().FailedObjects())
-		if res.OnlyKept() {
-			// rclone exits non-zero for --immutable conflicts, but the
+		var exit *exec.ExitError
+		if res.OnlyKept() && !(errors.As(err, &exit) && !exit.Exited()) {
+			// Not when rclone was killed (Exited is false): then it never got
+			// to the rest of the library. Otherwise rclone exits non-zero for --immutable conflicts, but the
 			// backup did its job: every new file is there and the earlier
 			// versions were protected.
 			err = nil
@@ -738,23 +775,110 @@ var (
 	removeFile = os.Remove
 )
 
-// copyFile copies src to dst, syncing the destination before returning so a
-// crash immediately after can't leave a partial file that looks complete.
-func copyFile(src, dst string) error {
+// copyFile copies src to dst so that dst is only ever absent or complete: the
+// bytes go to a temporary name in the same folder (config.PartialName), are
+// synced, and only then renamed. The folder is synced after the rename, so
+// once copyFile returns the caller may delete src even if power is lost next.
+// beforeRename, if not nil, runs just before dst appears.
+func copyFile(src, dst string, beforeRename func()) (err error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
 
-	out, err := os.Create(dst)
+	dir := filepath.Dir(dst)
+	tmp := filepath.Join(dir, config.PartialName(filepath.Base(dst)))
+	out, err := os.Create(tmp)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	defer func() {
+		if err != nil {
+			out.Close()
+			os.Remove(tmp) //nolint:errcheck — sweepPartials gets it after a restart
+		}
+	}()
 
-	if _, err := copyData(out, in); err != nil {
+	if _, err = copyData(out, in); err != nil {
 		return err
 	}
-	return out.Sync()
+	if err = out.Sync(); err != nil {
+		return err
+	}
+	if err = out.Close(); err != nil {
+		return err
+	}
+	if beforeRename != nil {
+		beforeRename()
+	}
+	if err = os.Rename(tmp, dst); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+// mkdirAllSync is os.MkdirAll that also syncs the folders it added an entry
+// to, up to root, so a new day's folder survives power loss with its photos.
+func mkdirAllSync(dir, root string) error {
+	if _, err := os.Stat(dir); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for dir != root && dir != filepath.Dir(dir) {
+		dir = filepath.Dir(dir)
+		if err := syncDir(dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// syncDir flushes a folder's entries (new files, renames) to disk. Some
+// network and non-Apple filesystems can't sync a folder; that is not a reason
+// to refuse the import.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	err = d.Sync()
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.ENOTTY) {
+		return nil
+	}
+	return err
+}
+
+// sweepPartials deletes unfinished copies a killed process left in originals/.
+// Only regular files whose whole name is one copyFile makes up are touched
+// (config.IsPartialName); each is a copy of a file still in inbox/. Runs once
+// per process, while holding the running flag, so no copy is in progress.
+func (p *Pipeline) sweepPartials() {
+	if p.swept {
+		return
+	}
+	complete := true
+	filepath.WalkDir(p.OriginalsPath, func(path string, d fs.DirEntry, err error) error { //nolint:errcheck
+		if err != nil {
+			complete = false
+			return nil
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if !d.Type().IsRegular() || !config.IsPartialName(d.Name()) {
+			return nil
+		}
+		if err := os.Remove(path); err != nil {
+			complete = false
+			p.Logger.Log(logging.PrefixIngest, fmt.Sprintf("WARN could not remove unfinished copy %s: %v", path, err))
+			return nil
+		}
+		p.Logger.Log(logging.PrefixIngest, "removed unfinished copy from an interrupted import: "+d.Name())
+		return nil
+	})
+	p.swept = complete
 }

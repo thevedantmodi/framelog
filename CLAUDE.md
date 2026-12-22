@@ -193,6 +193,18 @@ than `t.TempDir()` (which produces long paths under the test cache). See
   `files_kept` (a warning), not failures, so they don't trigger the
   pending-backup retry loop. `--modify-window 1s` must stay: exFAT rounds
   file times, and without it every backup re-hashes the whole library.
+- Ingest never writes to a library file's real name: copy to
+  `config.PartialName`, sync, rename, sync the folder, then insert, then delete
+  the inbox source (the clip's XML before the clip, so a crash can't orphan it).
+  Leftovers are deleted only if `config.IsPartialName` accepts the whole name.
+- `rclonerun.Run` always passes `--inplace=false`, which rclone before 1.63
+  rejects. Deliberate: a killed in-place copy leaves a truncated file under its
+  real name, and on the backup `--immutable` would then keep it forever.
+- A backup is pending when a photo is newer than the last good backup, not only
+  after a recorded failure: a killed daemon records nothing.
+- `core/ingest/crash_test.go` SIGKILLs a re-executed test binary at each step of
+  an import. Children are killed by exact pid only. `copyData`/`removeFile` in
+  `ingest.go` are variables solely so those tests can stop inside them.
 - `outgestwatcher` watches only the top-level `processed/` directory, never
   subdirectories. Deliberate: `YYYY/MM/` folders created by a prior outgest run
   must not trigger a re-scan of already-organised files.
