@@ -106,6 +106,7 @@ You generally don't need to open the app at all, but here's what's in the panel:
 | Settings → Recent cards | The last ten card checks, each with its receipt. |
 | Settings → Backup drive | Choose an external drive to copy `originals/` to after every import. |
 | Settings → File types | Choose which camera file types are imported (all known types are on by default). Add your own extension with **Add type**. A type you switch off is skipped and noted on the receipt; it doesn't stop the card being "safe to format", because you chose it. |
+| Settings → Keep panel open | On: the panel floats above other windows until you click the menu bar icon or press Esc, and you can drag it anywhere. Off: it closes when you click elsewhere. |
 | Settings → Launch at Login | Whether the app opens automatically at login. |
 | Settings → Git remote | Point the `originals/` history at a remote git repo so your edit history is backed up off your Mac too. |
 | Settings → Open log | Opens the daemon's log for troubleshooting. |

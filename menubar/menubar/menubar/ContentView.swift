@@ -47,15 +47,8 @@ struct ContentView: View {
         .padding(EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 20))
         .frame(width: panelSize.width, height: panelSize.height)
         .clipped()
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            // A menu bar app is rarely the active app, and macOS hides the
-            // tooltips of inactive ones unless the window asks for them.
-            (note.object as? NSWindow)?.allowsToolTipsWhenApplicationIsInactive = true
-            status.panelOpened(true)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-            status.panelOpened(false)
-        }
+        .contentShape(Rectangle())
+        .gesture(WindowDragGesture())  // drag it anywhere by an empty spot
     }
 
     private func go(_ next: PanelPage) {

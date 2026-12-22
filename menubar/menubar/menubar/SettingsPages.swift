@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsPage: View {
     @EnvironmentObject var status: FramelogStatus
     var go: (PanelPage) -> Void
+    @AppStorage(keepPanelOpenKey) private var keepPanelOpen = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -34,6 +35,9 @@ struct SettingsPage: View {
                         )
                         .toggleStyle(PanelSwitchStyle())
                         .disabled(!status.loginItemIsEnabled)
+                        Toggle("Keep panel open", isOn: $keepPanelOpen)
+                            .toggleStyle(PanelSwitchStyle())
+                            .help("Stays on top until you click the menu bar icon or press Esc")
                         LinkRow(label: "Git remote", value: status.hasGitRemote ? "Set" : "Not set") {
                             status.configureGitRemote()
                         }

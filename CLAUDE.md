@@ -39,6 +39,8 @@ core/         Go module (github.com/thevedantmodi/framelog/core)
   xmpwatcher/       fsnotify watcher for originals/; debounce+commit
 menubar/      Xcode project; Swift menu bar app
   PanelState.swift    what the panel says (pure, unit-tested)
+  PanelController.swift  menu bar icon + floating panel (not MenuBarExtra:
+                      that always closes on a click elsewhere)
   ContentView, CardPages, SettingsPages, DialView, PanelStyle   the drawing
   DemoStatus.swift    Debug-only fake core: -FramelogDemo YES
                       [-FramelogDemoState safe] [-FramelogDemoWindow YES]

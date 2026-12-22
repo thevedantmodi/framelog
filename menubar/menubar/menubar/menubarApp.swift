@@ -2,18 +2,13 @@ import SwiftUI
 
 @main
 struct menubarApp: App {
-    @StateObject private var status = FramelogStatus()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    // The icon and panel are PanelController's. An app needs some scene, and
+    // this one never opens a window; it keeps the standard menu, which is what
+    // makes copy and paste work in the app's text fields.
     var body: some Scene {
-        MenuBarExtra {
-            ContentView()
-                .environmentObject(status)
-        } label: {
-            // The dial in miniature: its ring fills during a run, then shows
-            // a tick (or a warning if the card isn't safe) for a minute.
-            Image(nsImage: menuBarImage(status.menuBarBadge))
-                .accessibilityLabel(menuBarLabel(status.menuBarBadge))
-        }
-        .menuBarExtraStyle(.window)
+        Settings { EmptyView() }
+            .commands { CommandGroup(replacing: .appSettings) {} }
     }
 }

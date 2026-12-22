@@ -195,5 +195,6 @@ nonisolated func demoReply(_ payload: String) -> [String: Any]? {
     window.contentView = NSHostingView(rootView: ContentView(page: page).environmentObject(status))
     window.center()
     window.orderFrontRegardless()
+    status.panelOpened(true)
 }
 #endif
