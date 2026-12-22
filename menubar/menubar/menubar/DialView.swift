@@ -56,9 +56,9 @@ struct DialView: View {
                 ring(t)
                 // Dimmed as one, so the blade ends don't show through the rim.
                 ZStack {
-                    Circle().stroke(Color.primary, lineWidth: 5)
+                    Circle().stroke(tint, lineWidth: 5)
                     ApertureBlades(opening: opening(t), turn: turn(t))
-                        .stroke(Color.primary, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                        .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
                         .opacity(mark == nil ? 1 : 0)
                 }
                 .padding(28)
@@ -82,29 +82,27 @@ struct DialView: View {
     private func ring(_ t: Double) -> some View {
         let line = StrokeStyle(lineWidth: 7, lineCap: .round)
         return ZStack {
-            Circle().stroke(Color.primary.opacity(0.13), lineWidth: 7)
+            Circle().stroke(tint.opacity(0.13), lineWidth: 7)
             switch kind {
             case .working:
                 if let progress {
                     Circle().trim(from: 0, to: max(0.01, min(1, progress)))
-                        .stroke(Color.panelBlue, style: line)
+                        .stroke(tint, style: line)
                         .rotationEffect(.degrees(-90))
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.8), value: progress)
                 } else {
                     Circle().trim(from: 0, to: 0.22)
-                        .stroke(Color.panelBlue, style: line)
+                        .stroke(tint, style: line)
                         .rotationEffect(.radians(t * 2.4 - .pi / 2))
                 }
             case .found:
-                Circle().trim(from: 0, to: 0.02).stroke(Color.panelBlue, style: line)
+                Circle().trim(from: 0, to: 0.02).stroke(tint, style: line)
                     .rotationEffect(.degrees(-90))
-            case .safe:
-                Circle().stroke(Color.dialGood, style: line)
-            case .attention:
-                Circle().stroke(Color.dialWarn, style: line)
+            case .safe, .attention:
+                Circle().stroke(tint, style: line)
             case .stopped, .notInstalled:
                 Circle().stroke(
-                    Color.dialWarn, style: StrokeStyle(lineWidth: 7, lineCap: .round, dash: [40, 38]))
+                    tint, style: StrokeStyle(lineWidth: 7, lineCap: .round, dash: [40, 38]))
             case .connecting, .paused, .ready:
                 EmptyView()
             }
@@ -131,10 +129,21 @@ struct DialView: View {
         kind == .paused ? .pi / 3 : (t * 0.3).truncatingRemainder(dividingBy: .pi / 3)
     }
 
+    // Every part of the dial is drawn in this one color; never mix two.
+    private var tint: Color {
+        switch kind {
+        case .found, .working: return .panelBlue
+        case .safe: return .dialGood
+        case .attention, .stopped, .notInstalled: return .dialWarn
+        case .connecting, .paused, .ready: return .primary
+        }
+    }
+
     private var bladeOpacity: Double {
         switch kind {
-        case .paused, .stopped, .notInstalled, .connecting: return 0.4
-        default: return 0.9
+        case .paused, .connecting: return 0.4
+        case .ready: return 0.9
+        case .found, .working, .safe, .attention, .stopped, .notInstalled: return 1
         }
     }
 
@@ -143,7 +152,7 @@ struct DialView: View {
         switch kind {
         case .safe:
             return AnyView(
-                CheckShape().stroke(Color.dialGood, style: line).frame(width: 60, height: 40)
+                CheckShape().stroke(tint, style: line).frame(width: 60, height: 40)
                     .transition(.scale.combined(with: .opacity)))
         case .attention, .stopped, .notInstalled:
             return AnyView(
@@ -151,7 +160,7 @@ struct DialView: View {
                     Capsule().frame(width: 9, height: 45)
                     Circle().frame(width: 10, height: 10)
                 }
-                .foregroundStyle(Color.dialWarn)
+                .foregroundStyle(tint)
                 .transition(.scale.combined(with: .opacity)))
         case .connecting, .paused, .ready, .found, .working:
             return nil
