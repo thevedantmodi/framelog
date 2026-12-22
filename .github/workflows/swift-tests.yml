@@ -8,6 +8,8 @@ on:
     paths:
       - 'menubar/**'
       - 'scripts/test-swift.sh'
+      - 'Makefile'
+      - '.github/workflows/release.yml'
       - '.github/workflows/swift-tests.yml'
 
 permissions:
@@ -20,3 +22,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Swift tests
         run: scripts/test-swift.sh CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+
+      # The same packaging as release.yml, so a build that only breaks on
+      # GitHub (it has no signing certificate) is found before the release.
+      - name: Package the app
+        env:
+          XCODE_EXTRA_FLAGS: CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+        run: make dmg
