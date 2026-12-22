@@ -24,6 +24,10 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: write # create GitHub release + upload assets
+    env:
+      # For every make step below: `make bundle` and `make dmg` build the app
+      # again, and without these that build needs a signing certificate.
+      XCODE_EXTRA_FLAGS: CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
 
     steps:
       - uses: actions/checkout@v4
@@ -63,9 +67,7 @@ jobs:
             ./cmd/framelogd
 
       - name: Build Swift app (unsigned)
-        run: |
-          make build-swift \
-            XCODE_EXTRA_FLAGS="CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO"
+        run: make build-swift
 
       - name: Bundle framelogd into app
         run: make bundle
