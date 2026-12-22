@@ -325,13 +325,13 @@ func (p *Pipeline) ImportFile(srcPath, batchID string) (Result, error) {
 	// 10. Source removal — only reached when every prior step succeeded. The
 	// NonRealTimeMeta sidecar goes with the clip: nothing else in the pipeline
 	// picks up .xml files, so one left behind would sit in inbox/ forever.
-	if err := os.Remove(srcPath); err != nil {
+	if err := removeFile(srcPath); err != nil {
 		// Non-fatal: import is complete; log the cleanup failure and move on.
 		p.Logger.Log(logging.PrefixIngest,
 			fmt.Sprintf("WARN could not remove source %s: %v", filepath.Base(srcPath), err))
 	}
 	if sidecarPath != "" {
-		if err := os.Remove(sidecarPath); err != nil && !os.IsNotExist(err) {
+		if err := removeFile(sidecarPath); err != nil && !os.IsNotExist(err) {
 			p.Logger.Log(logging.PrefixIngest,
 				fmt.Sprintf("WARN could not remove sidecar %s: %v", filepath.Base(sidecarPath), err))
 		}
@@ -730,6 +730,14 @@ func quickHashOrEmpty(path string) string {
 	return h
 }
 
+// copyData and removeFile are the two file operations the crash tests must stop
+// part-way through (crash_test.go kills the process inside them). They are
+// variables only for that: nothing outside a _test.go file can reassign them.
+var (
+	copyData   = io.Copy
+	removeFile = os.Remove
+)
+
 // copyFile copies src to dst, syncing the destination before returning so a
 // crash immediately after can't leave a partial file that looks complete.
 func copyFile(src, dst string) error {
@@ -745,7 +753,7 @@ func copyFile(src, dst string) error {
 	}
 	defer out.Close()
 
-	if _, err := io.Copy(out, in); err != nil {
+	if _, err := copyData(out, in); err != nil {
 		return err
 	}
 	return out.Sync()
