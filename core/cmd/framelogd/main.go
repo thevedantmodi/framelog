@@ -30,6 +30,7 @@ import (
 	"github.com/thevedantmodi/framelog/core/backup"
 	"github.com/thevedantmodi/framelog/core/cardverify"
 	"github.com/thevedantmodi/framelog/core/config"
+	"github.com/thevedantmodi/framelog/core/crashlog"
 	"github.com/thevedantmodi/framelog/core/db"
 	"github.com/thevedantmodi/framelog/core/exif"
 	"github.com/thevedantmodi/framelog/core/gitops"
@@ -279,6 +280,7 @@ type runConfig struct {
 	xmpW            *xmpwatcher.Watcher // nil when XMP sync is off
 	outgestW        *outgestwatcher.Watcher
 	sdcardW         *sdcard.Watcher // nil when diskutil not found
+	crash           *crashlog.Log   // nil unless launchd captures our output
 }
 
 // statusProvider bridges ipc.StatusProvider across the package-boundary gap.
@@ -414,6 +416,13 @@ func (c *configSetter) SetImportTypes(types []string) error {
 // mainRun resolves all binaries, opens the DB, wires the pipeline, and runs
 // until SIGINT/SIGTERM.
 func mainRun() error {
+	// Under launchd, stderr is the crash log. Deferred first so it runs last,
+	// right before main prints the error returned here or the runtime prints a
+	// panic: the menu bar app then shows this exit's reason and not one left
+	// by an earlier run. Until that moment the earlier reason stays visible.
+	crash := crashlog.Attach(os.Stderr, config.CrashLogPath, config.PreviousCrashLogPath)
+	defer crash.SetAside() //nolint:errcheck — the logger is closed by now
+
 	// --- Required binaries (fatal if absent) ---
 	exiftoolPath, err := exif.FindExiftool()
 	if err != nil {
@@ -432,9 +441,9 @@ func mainRun() error {
 	if err := os.MkdirAll(filepath.Dir(config.LogFile), 0o755); err != nil {
 		return fmt.Errorf("mkdir log dir: %w", err)
 	}
-	logger, err := logging.New(config.LogFile)
+	logger, err := openLogger(config.LogFile, config.CrashLogPath)
 	if err != nil {
-		return fmt.Errorf("logging.New: %w", err)
+		return err
 	}
 	defer logger.Close()
 
@@ -617,6 +626,7 @@ func mainRun() error {
 		xmpW:            xmpW,
 		outgestW:        outgestW,
 		sdcardW:         sdcardW,
+		crash:           crash,
 	}
 
 	stop := make(chan struct{})
@@ -644,6 +654,20 @@ func mainRun() error {
 	return run(rc, stop)
 }
 
+// openLogger opens the log file. Lines are also echoed to stdout, for running
+// the daemon in a terminal, unless stdout is the crash log: launchd points it
+// there, and only crashes belong in that file.
+func openLogger(logFile, crashLogPath string) (*logging.Logger, error) {
+	logger, err := logging.New(logFile)
+	if err != nil {
+		return nil, err
+	}
+	if crashlog.Attach(os.Stdout, crashLogPath, "") != nil {
+		logger.SetEcho(nil)
+	}
+	return logger, nil
+}
+
 // run starts all watchers and the IPC server and blocks until stop is closed.
 // Exported for testing via runConfig injection.
 func run(rc *runConfig, stop <-chan struct{}) error {
@@ -651,6 +675,13 @@ func run(rc *runConfig, stop <-chan struct{}) error {
 		return fmt.Errorf("ipc server: %w", err)
 	}
 	defer rc.ipcServer.Stop()
+
+	// The core answers now, so whatever stopped an earlier run is over.
+	if moved, err := rc.crash.SetAside(); err != nil {
+		rc.logger.Log(logging.PrefixCore, fmt.Sprintf("WARN could not clear the crash log: %v", err))
+	} else if moved {
+		rc.logger.Log(logging.PrefixCore, "an earlier run crashed — its output is in "+config.PreviousCrashLogPath)
+	}
 
 	// Left nil (never ready) when XMP sync is off, so the select below
 	// simply never picks it.

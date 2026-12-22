@@ -17,6 +17,7 @@ core/         Go module (github.com/thevedantmodi/framelog/core)
   backup/           rclone wrapper; IsDriveMounted; DestDir
   cardverify/       end-to-end "safe to format" check, instant card preview,
                     quick-hash backfill, plain-text receipts
+  crashlog/         keeps launchd's crash.log to the last crash only
   config/           all paths and constants (single source of truth);
                     filetypes.go = runtime-settable import types
   db/               SQLite schema + queries
@@ -63,10 +64,9 @@ docs/         PROTOCOL.md (frozen contract), ROADMAP.md, PHASE5_RUNBOOK.md
 3. **`config` is the single source of truth for paths.** Nothing is
    hardcoded a second time in any other package. The one exception is launchd's
    `CrashLogPath` (derived from homeDir at template-render time, not from
-   `config.CrashLogPath`), which exists for a specific reason: the logger
-   already writes to `config.LogFile` AND stdout, so pointing launchd's
-   `StandardOutPath` at `LogFile` would duplicate every structured log line.
-   `CrashLogPath` captures only panics and pre-logger failures. A test
+   `config.CrashLogPath`). It is separate from `config.LogFile`, which the
+   logger writes itself: `CrashLogPath` captures only panics, the error the
+   daemon exits with, and pre-logger failures. A test
    asserts this invariant (`TestGeneratePlist_UsesCrashLogPathNotLogFile`).
 
 ## Build and test
@@ -172,8 +172,14 @@ files are retired (PROTOCOL.md §2) — do not restore them.
 **KeepAlive + CrashLogPath:** The launchd plist sets `KeepAlive=true`. If
 the daemon panics, launchd restarts it. The panic output goes to
 `~/Library/Logs/Framelog/crash.log`, not to `~/Photos/framelog.log`. In
-normal operation `crash.log` is empty — anything in it after a restart is a
-real signal.
+normal operation `crash.log` is empty — anything in it is a real signal. Two
+things keep it so, both in the daemon rather than the plist: the logger stops
+echoing to stdout when stdout *is* `crash.log` (a run in a terminal still
+echoes), and `crashlog.SetAside` moves crash output to `crash.previous.log`
+once the socket answers, and again just before the daemon exits with a new
+reason. The app shows `crash.log` as the reason the core is down, so an old
+crash left there would be blamed for every later stop. Empty the file in
+place, never rename it: launchd's open descriptors would follow the rename.
 
 ## Unix socket path length limit
 

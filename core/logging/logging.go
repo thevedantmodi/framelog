@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,14 @@ const (
 
 // timestampFormat matches the PROTOCOL.md §5 example exactly.
 const timestampFormat = "2006-01-02 15:04:05"
+
+// linePattern matches the start of a line written by Log. The prefix set is
+// spelled out so text that merely resembles a log line does not match.
+var linePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[(?:INGEST|OUTGEST|XMP|BACKUP|GIT|CORE)\] `)
+
+// IsLine reports whether line was written by Log, as opposed to a panic or
+// other output that bypassed the logger.
+func IsLine(line []byte) bool { return linePattern.Match(line) }
 
 // Logger writes timestamped, prefixed lines to a file and to stdout. All
 // methods are safe for concurrent use.
@@ -59,8 +68,8 @@ func New(path string) (*Logger, error) {
 	return &Logger{file: f, echo: os.Stdout}, nil
 }
 
-// Log writes one line — "TIMESTAMP [PREFIX] message\n" — to both stdout and
-// the backing file, then calls Sync on the file. The Sync ensures the line is
+// Log writes one line — "TIMESTAMP [PREFIX] message\n" — to both the echo (see
+// SetEcho) and the backing file, then calls Sync on the file. The Sync ensures the line is
 // on disk before Log returns; without it a crash could silently drop the line
 // even though the write syscall succeeded (the line would still be in the OS
 // page cache).
@@ -74,8 +83,8 @@ func (l *Logger) Log(prefix Prefix, message string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	// Write to stdout first so the line is visible even if the file write
-	// fails; ignore the error — stdout failure is not actionable here.
+	// Echo first so the line is visible even if the file write
+	// fails; ignore the error — echo failure is not actionable here.
 	if l.echo != nil {
 		io.WriteString(l.echo, line) //nolint:errcheck
 	}
@@ -92,7 +101,8 @@ func (l *Logger) Log(prefix Prefix, message string) {
 }
 
 // SetEcho changes where lines are echoed besides the log file (default
-// os.Stdout); nil echoes nowhere. The simulator uses it to keep its own
+// os.Stdout); nil echoes nowhere. The daemon turns the echo off under launchd,
+// where stdout is the crash log; the simulator uses it to keep its own
 // narration readable.
 func (l *Logger) SetEcho(w io.Writer) {
 	l.mu.Lock()

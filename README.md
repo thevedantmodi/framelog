@@ -181,7 +181,8 @@ your installed rclone, and `-keep` to keep the sandbox afterwards.
 **"Framelog’s core stopped" won't go away.**
 Click **Settings → Open log** and look at the last few lines. Also check
 `~/Library/Logs/Framelog/crash.log` — if it has anything in it, that's the
-crash reason. Try **Restart core**; if that doesn't help, **Settings → Reinstall core**
+crash reason. Once the core is running again, that output moves to
+`crash.previous.log` in the same folder. Try **Restart core**; if that doesn't help, **Settings → Reinstall core**
 to reinstall the launchd job from scratch.
 
 **Nothing happens when I insert an SD card.**
