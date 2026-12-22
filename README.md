@@ -90,7 +90,7 @@ Untitled yet** means something isn't proven safe, with the reason under it, e.g.
 drive, then every file by name. Click a file to see its name in your library,
 or **Problems** to see only the ones that need you.
 
-**Check inserted card** (under **More → Recent cards**) re-reads whatever card
+**Check inserted card** (under **Settings → Recent cards**) re-reads whatever card
 is inserted without re-importing it, handy right before you format. Always
 format in the camera, not on the Mac.
 
@@ -103,27 +103,27 @@ You generally don't need to open the app at all, but here's what's in the panel:
 | Import | Import anything waiting in `~/Photos/inbox/`, without waiting for a card. |
 | Exports | File anything sitting in `processed/`. |
 | Pause / Resume | Stop all automatic imports and exports (e.g. before you unplug a drive). Nothing is lost; pending work runs once you resume. |
-| More → Recent cards | The last ten card checks, each with its receipt. |
-| More → Backup drive | Choose an external drive to copy `originals/` to after every import. |
-| More → File types | Choose which camera file types are imported (all known types are on by default). Add your own extension with **Add type**. A type you switch off is skipped and noted on the receipt; it doesn't stop the card being "safe to format", because you chose it. |
-| More → Launch at Login | Whether the app opens automatically at login. |
-| More → Git remote | Point the `originals/` history at a remote git repo so your edit history is backed up off your Mac too. |
-| More → Open log | Opens the daemon's log for troubleshooting. |
-| More → Receipts folder | The plain-text receipts, one per checked card. |
-| More → Run setup | Re-registers the login item and notification permission, if either got reset. |
-| More → Restart core | Restarts the daemon; use this if it seems stuck. |
-| More → Reinstall core | Installs the background daemon again from this app. |
-| More → Quit | Quits the app only. The background daemon keeps running, so imports still happen. |
+| Settings → Recent cards | The last ten card checks, each with its receipt. |
+| Settings → Backup drive | Choose an external drive to copy `originals/` to after every import. |
+| Settings → File types | Choose which camera file types are imported (all known types are on by default). Add your own extension with **Add type**. A type you switch off is skipped and noted on the receipt; it doesn't stop the card being "safe to format", because you chose it. |
+| Settings → Launch at Login | Whether the app opens automatically at login. |
+| Settings → Git remote | Point the `originals/` history at a remote git repo so your edit history is backed up off your Mac too. |
+| Settings → Open log | Opens the daemon's log for troubleshooting. |
+| Settings → Receipts folder | The plain-text receipts, one per checked card. |
+| Settings → Run setup | Re-registers the login item and notification permission, if either got reset. |
+| Settings → Restart core | Restarts the daemon; use this if it seems stuck. |
+| Settings → Reinstall core | Installs the background daemon again from this app. |
+| Settings → Quit | Quits the app only. The background daemon keeps running, so imports still happen. |
 
 The panel follows your Mac's light or dark setting. Warnings about missing
 [optional features](#optional-features-and-what-happens-without-them) are at the
-top of **More**.
+top of **Settings**.
 
 ### Optional features and what happens without them
 
 Two things (`exiftool`, `git`) are required — the daemon won't start
 without them. Everything else degrades gracefully; you'll see a warning
-under **More** instead of a silent failure:
+under **Settings** instead of a silent failure:
 
 | Feature | Needs | If missing |
 |---|---|---|
@@ -178,13 +178,13 @@ your installed rclone, and `-keep` to keep the sandbox afterwards.
 ## Troubleshooting
 
 **"Framelog’s core stopped" won't go away.**
-Click **More → Open log** and look at the last few lines. Also check
+Click **Settings → Open log** and look at the last few lines. Also check
 `~/Library/Logs/Framelog/crash.log` — if it has anything in it, that's the
-crash reason. Try **Restart core**; if that doesn't help, **More → Reinstall core**
+crash reason. Try **Restart core**; if that doesn't help, **Settings → Reinstall core**
 to reinstall the launchd job from scratch.
 
 **Nothing happens when I insert an SD card.**
-Check for a warning about SD card detection under **More** — you may be
+Check for a warning about SD card detection under **Settings** — you may be
 missing `diskutil` or `rclone`. You can still import manually: copy the
 photos into `~/Photos/inbox/` and click **Import**.
 

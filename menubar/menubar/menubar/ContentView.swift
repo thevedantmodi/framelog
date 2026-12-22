@@ -230,7 +230,7 @@ struct HomePage: View {
                     symbol: s.isPaused ? "play" : "pause"
                 ) { status.togglePause() }
                 .disabled(!up || status.pauseToggleInFlight)
-                ToolButton(label: "More", symbol: "ellipsis") { go(.settings) }
+                ToolButton(label: "Settings", symbol: "gearshape") { go(.settings) }
             }
         }
     }
