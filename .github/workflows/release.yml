@@ -100,7 +100,7 @@ jobs:
           brew install --cask framelog
           \`\`\`
 
-          > **Note:** This release is not notarized (no Apple Developer ID). Right-click → Open on first launch, or run: \`xattr -d com.apple.quarantine /Applications/Framelog.app\`"
+          > **Note:** This release is not notarized (no Apple Developer ID). Right-click → Open on first launch, or run: \`xattr -dr com.apple.quarantine /Applications/Framelog.app\`"
 
       - name: Update Homebrew tap
         env:
