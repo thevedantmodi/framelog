@@ -1,6 +1,7 @@
 name: Release
 
-# Triggered by pushing a version tag, e.g. `git tag v0.2.0 && git push --tags`.
+# Triggered by pushing a version tag (`make bump`), or called by
+# auto-release.yml with the tag it just pushed.
 # The tag must match the contents of the VERSION file — the workflow enforces
 # this so the binary version stamp, the DMG filename, and the GitHub release
 # title are all consistent.
@@ -8,6 +9,15 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_call:
+    inputs:
+      tag:
+        description: Version tag to build, e.g. v0.21.1
+        required: true
+        type: string
+    secrets:
+      TAP_TOKEN:
+        required: true
 
 jobs:
   release:
@@ -17,14 +27,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-go@v5
         with:
           go-version-file: core/go.mod
 
       - name: Verify tag matches VERSION file
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
           WANT="v$(cat VERSION)"
           if [ "$TAG" != "$WANT" ]; then
             echo "error: tag $TAG does not match VERSION file ($WANT)"

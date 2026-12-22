@@ -67,7 +67,10 @@ test:
 		| grep -E "PASS|FAIL|error:" || true
 
 bump:
-	@read -p "New version (current: $(VERSION)): " v; \
+	@set -e; \
+	test "$$(git branch --show-current)" = main || { echo "error: run make bump from main"; exit 1; }; \
+	git pull --ff-only; \
+	read -p "New version (current: $$(cat VERSION)): " v; \
 	echo "$$v" > VERSION; \
 	git add VERSION; \
 	git commit -m "Bump version to $$v"; \

@@ -1,8 +1,38 @@
 # Release Runbook
 
-How to cut a new Framelog release. GitHub Actions does the build, DMG, and
-release creation automatically — you only need to bump the version, tag, and
-push.
+Merging a `fix:` or `feat:` PR releases Framelog automatically. You can also
+cut a release by hand.
+
+---
+
+## Automatic releases (on merge)
+
+After every merge to `main`, `.github/workflows/auto-release.yml` looks at the
+titles of all PRs merged since the last version tag. The highest one wins:
+
+| PR title | Release |
+|---|---|
+| `fix:` / `perf:` | patch (0.21.0 → 0.21.1) |
+| `feat:` | minor (0.21.0 → 0.22.0) |
+| `docs:` / `test:` / `chore:` / `ci:` / `refactor:` / anything else | none |
+| any type with `!`, e.g. `feat!:` | none — release it by hand |
+
+It then runs the Go and Swift tests, commits the new `VERSION`, tags it, and
+runs `release.yml` to build and publish. There is no pause after merging, so
+**try the app from the PR's branch first**.
+
+- **Hold a PR back:** add the `no-release` label before merging. Its code still
+  ships with the next release, whichever PR causes that.
+- **Release a held PR on its own:** remove the label, then run "Release on
+  merge" from the Actions tab.
+- **Breaking changes** stop automatic releases until you run `make bump`. Every
+  later release would contain them too.
+- **Several merges close together** can end up in one release.
+- **A failed test** means no release. The next merge or a manual run tries again.
+- **A failed build after the tag was pushed:** use "Re-run failed jobs" on that
+  run. If the GitHub release already exists, only the tap is left; see step 4.
+- The version commit is pushed by `github-actions[bot]`. If you protect `main`,
+  it must be allowed to push there.
 
 ---
 
@@ -29,7 +59,10 @@ brew install --cask framelog
 
 ---
 
-## Cutting a release
+## Cutting a release by hand
+
+`make bump` does steps 1 and 3 for you: it updates `main`, asks for the version,
+commits, tags, and pushes.
 
 ### 1 — Bump the version
 
