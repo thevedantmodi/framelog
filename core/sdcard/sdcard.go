@@ -19,9 +19,11 @@
 package sdcard
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -484,8 +486,14 @@ func (w *Watcher) copyAll(name, volPath string) []string {
 	total := 0
 	if inv, err := cardverify.Inventory(volPath); err == nil {
 		for _, f := range inv {
-			if f.Kind == cardverify.KindMedia || f.Kind == cardverify.KindSidecar {
-				total++
+			if f.Kind != cardverify.KindMedia && f.Kind != cardverify.KindSidecar {
+				continue
+			}
+			total++
+			for _, root := range []string{config.DCIMDirName, config.ClipDirRelPath} {
+				if rel, ok := strings.CutPrefix(f.RelPath, root+string(filepath.Separator)); ok {
+					w.dropTruncated(filepath.Join(volPath, root), []string{rel})
+				}
 			}
 		}
 	}
@@ -553,12 +561,73 @@ func (w *Watcher) copyListed(name, volPath string, files []cardverify.CardFile) 
 		if len(lists[i]) == 0 {
 			continue
 		}
+		w.dropTruncated(filepath.Join(volPath, r.rel), lists[i])
 		res, err := copyFileList(w.RclonePath, filepath.Join(volPath, r.rel), w.InboxPath, lists[i], w.copyProgress(n))
 		problems = append(problems, w.copyResult(r.label, res, err)...)
 		n += res.Copied
 	}
 	w.Logger.Log(logging.PrefixCore, fmt.Sprintf("copied %d new files from card", n))
 	return problems
+}
+
+// dropTruncated removes files in inbox/ that are cut-off copies of the card
+// files about to be copied. rclone no longer leaves those behind when killed
+// (rclonerun.NoInplace), but an earlier version or a power cut can have, and
+// --ignore-existing would keep them for ingest to import as if complete.
+//
+// A file is only removed when it is shorter than the card's file and every
+// byte it has is the card's, so nothing is lost that the card doesn't hold.
+// Any other file of that name is a different photo and is left for ingest.
+func (w *Watcher) dropTruncated(srcRoot string, rels []string) {
+	for _, rel := range rels {
+		inboxFile := filepath.Join(w.InboxPath, rel)
+		if !isTruncatedCopy(inboxFile, filepath.Join(srcRoot, rel)) {
+			continue
+		}
+		if err := os.Remove(inboxFile); err != nil {
+			w.Logger.Log(logging.PrefixCore, fmt.Sprintf("WARN could not replace unfinished copy inbox/%s: %v", rel, err))
+			continue
+		}
+		w.Logger.Log(logging.PrefixCore, fmt.Sprintf("inbox/%s was an unfinished copy — copying it again", rel))
+	}
+}
+
+// isTruncatedCopy reports whether path is a regular file holding only the
+// beginning of the file at full. Any doubt, including a read error, is no.
+func isTruncatedCopy(path, full string) bool {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	want, err := os.Stat(full)
+	if err != nil || fi.Size() >= want.Size() {
+		return false
+	}
+	a, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer a.Close()
+	b, err := os.Open(full)
+	if err != nil {
+		return false
+	}
+	defer b.Close()
+	bufA, bufB := make([]byte, 256<<10), make([]byte, 256<<10)
+	for left := fi.Size(); left > 0; {
+		n := min(left, int64(len(bufA)))
+		if _, err := io.ReadFull(a, bufA[:n]); err != nil {
+			return false
+		}
+		if _, err := io.ReadFull(b, bufB[:n]); err != nil {
+			return false
+		}
+		if !bytes.Equal(bufA[:n], bufB[:n]) {
+			return false
+		}
+		left -= n
+	}
+	return true
 }
 
 func (w *Watcher) copyProgress(base int) func(string, int) {

@@ -135,6 +135,14 @@ func (r Result) FailedObjects() []string {
 	return out
 }
 
+// NoInplace makes rclone write each file as "<name>.<hash>.partial" and rename
+// it when complete, so a killed rclone never leaves a half-written file under
+// its real name. That is rclone's default, but RCLONE_INPLACE can turn it off,
+// and rclone before 1.63 can't do it at all. Such an rclone rejects the flag,
+// which is intended: with --immutable, a truncated file on the backup would
+// stay there for good.
+const NoInplace = "--inplace=false"
+
 // Copy runs `rclonePath args...`, appending --use-json-log and -v so the
 // per-file progress parsing below has output to work with. args should
 // already contain "copy", the source and destination, and any filter flags
@@ -153,7 +161,7 @@ func Copy(rclonePath string, args []string, onCopy func(filename string, n int))
 // card copy) use this so they can say *which* files failed and why instead
 // of only "exit status 1".
 func Run(rclonePath string, args []string, onCopy func(filename string, n int)) (Result, error) {
-	args = append(args, "--use-json-log", "-v")
+	args = append(args, NoInplace, "--use-json-log", "-v")
 
 	var res Result
 	cmd := exec.Command(rclonePath, args...)
@@ -220,6 +228,8 @@ func Explain(res Result, err error) string {
 	text := strings.ToLower(hay.String())
 
 	switch {
+	case strings.Contains(text, "unknown flag"):
+		return "rclone is too old — run: brew upgrade rclone"
 	case strings.Contains(text, "no space left on device"):
 		return "Backup drive is full"
 	case strings.Contains(text, "read-only file system"):

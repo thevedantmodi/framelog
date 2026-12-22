@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/thevedantmodi/framelog/core/config"
 	"github.com/thevedantmodi/framelog/core/rclonerun"
 )
 
@@ -106,7 +107,8 @@ func SyncDetailed(rclonePath, originalsPath, backupPath string, onCopy func(file
 	// metadata into a JPG), the backup keeps the camera original and rclone
 	// reports the file instead (rclonerun.Result.KeptObjects).
 	// --modify-window: see ModifyWindow.
+	// --exclude: never pick up a copy ingest has not finished.
 	res, err := rclonerun.Run(rclonePath, []string{"copy", originalsPath, DestDir(backupPath),
-		"--immutable", "--modify-window", ModifyWindow}, onCopy)
+		"--immutable", "--modify-window", ModifyWindow, "--exclude", config.PartialGlob}, onCopy)
 	return &res, err
 }

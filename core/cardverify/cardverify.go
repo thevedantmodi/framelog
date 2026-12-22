@@ -140,6 +140,9 @@ type Report struct {
 	// same files would have read; the difference is the time saved.
 	BytesRead int64
 	BytesFull int64
+
+	// cardGone is true when the card had no media folders left to check.
+	cardGone bool
 }
 
 // Options configures Verify.
@@ -199,7 +202,9 @@ func Inventory(volPath string) ([]CardFile, error) {
 	}
 	for _, r := range roots {
 		root := filepath.Join(volPath, r.rel)
-		if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
+		if fi, err := os.Stat(root); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("cardverify: %w", err)
+		} else if err != nil || !fi.IsDir() {
 			continue
 		}
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -241,6 +246,16 @@ func Inventory(volPath string) ([]CardFile, error) {
 	return out, nil
 }
 
+// hasMediaDir reports whether volPath still has a folder Inventory reads.
+func hasMediaDir(volPath string) bool {
+	for _, rel := range []string{config.DCIMDirName, config.ClipDirRelPath} {
+		if fi, err := os.Stat(filepath.Join(volPath, rel)); err == nil && fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 // Verify inventories the card and checks every media file end to end.
 // It returns an error only when the check itself could not run (card
 // unreadable as a whole, DB failure); per-file problems are in the Report.
@@ -255,8 +270,12 @@ func Verify(opts Options) (*Report, error) {
 		name = filepath.Base(opts.VolumePath)
 	}
 
+	// An unplugged card looks exactly like an empty one: no folders, no
+	// files. Every camera card has at least one of them (sdcard.IsCameraCard),
+	// so having neither means there is nothing to vouch for.
 	inv, err := Inventory(opts.VolumePath)
-	if err != nil {
+	cardGone := !hasMediaDir(opts.VolumePath)
+	if err != nil && !cardGone {
 		return nil, err
 	}
 
@@ -266,6 +285,7 @@ func Verify(opts Options) (*Report, error) {
 		VolumePath: opts.VolumePath,
 		BackupPath: opts.BackupPath,
 		StartedAt:  start,
+		cardGone:   cardGone,
 	}
 
 	rep.Full = opts.Full
@@ -533,7 +553,7 @@ func (r *Report) finalise(extra []string) {
 	mediaTotal := r.MediaCount()
 
 	if r.BackupState == "" {
-		if counts[StateBackupMissing]+counts[StateBackupMismatch] > 0 {
+		if r.cardGone || counts[StateBackupMissing]+counts[StateBackupMismatch] > 0 {
 			r.BackupState = BackupIncomplete
 		} else {
 			r.BackupState = BackupVerified
@@ -550,6 +570,9 @@ func (r *Report) finalise(extra []string) {
 		if n > 0 {
 			r.Problems = append(r.Problems, msg)
 		}
+	}
+	if r.cardGone {
+		r.Problems = append(r.Problems, "The card was removed before it could be checked — insert it again")
 	}
 	add(counts[StateCardUnreadable], plural(counts[StateCardUnreadable], "file", "files")+
 		" could not be read from the card — the card or reader may be failing")
@@ -595,12 +618,13 @@ func (r *Report) finalise(extra []string) {
 			"%s unchanged since the last check of this card %s confirmed by size and fingerprint, not re-read. Use Check inserted card for a full re-read",
 			plural(r.FilesReused, "file", "files"), pick(r.FilesReused, "was", "were")))
 	}
-	if mediaTotal == 0 && counts[StateUnhandled] == 0 {
+	if mediaTotal == 0 && counts[StateUnhandled] == 0 && !r.cardGone {
 		r.Notes = append(r.Notes, "No photos or videos found on the card")
 	}
 
 	verified := counts[StateVerified]
-	r.SafeToFormat = verified == mediaTotal &&
+	r.SafeToFormat = !r.cardGone &&
+		verified == mediaTotal &&
 		counts[StateUnhandled] == 0 &&
 		r.BackupState != BackupDriveMissing &&
 		r.BackupState != BackupIncomplete

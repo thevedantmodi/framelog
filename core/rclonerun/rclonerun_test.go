@@ -234,3 +234,17 @@ exit 6`)
 		t.Errorf("failures = %v, want none", f)
 	}
 }
+
+// TestRun_RcloneWithoutPartialFiles covers rclone before 1.63, which writes
+// straight to the final name and so must not be used. The message is cobra's.
+func TestRun_RcloneWithoutPartialFiles(t *testing.T) {
+	rclone := writeFakeBin(t, t.TempDir(), "rclone",
+		`case "$*" in *--inplace=false*) echo "Fatal error: unknown flag: --inplace" >&2; exit 1;; esac`)
+	res, err := Run(rclone, []string{"copy", "src", "dst"}, nil)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if msg := Explain(res, err); !strings.Contains(msg, "too old") {
+		t.Errorf("Explain = %q", msg)
+	}
+}

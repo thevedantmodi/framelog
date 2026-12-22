@@ -172,7 +172,10 @@ catalog snapshot (§13), whose own failure is only logged and never part of the 
 **Automatic backup retry:** after every ingest, the backup runs if anything
 was imported **or** a backup is pending (the last attempt failed, the drive
 was missing, or the destination changed since the last success) — a failed
-backup is retried by the next ingest instead of waiting for new photos.
+backup is retried by the next ingest instead of waiting for new photos. A backup is also
+pending when a photo was imported after the last successful backup started: a daemon
+killed before or during a backup records no `backup_runs` row, and this is how the restarted
+one knows the drive is behind.
 
 `set_backup_path` with an empty `"path"` disables backup. The core persists the
 value to `~/Library/Application Support/Framelog/framelog_config.json` and
@@ -490,6 +493,21 @@ lines found in `crash.log` (written by versions up to 0.22.0) are dropped, since
   then hashed both copies in full, and `--immutable` kept it from correcting the time, so
   every backup re-read the whole library. Dates within 1 s now count as equal; a rewrite
   moves the date further than that and is still detected.
+- **Files appear under their real name only when complete.** Ingest writes each library file
+  as `.framelog-partial-<name>.tmp` in the destination folder, syncs it, renames it, and
+  syncs the folder before the inbox source is deleted. After a crash, the first ingest or
+  backup of the new process deletes leftovers in `originals/`, but only regular files whose
+  whole name has that exact shape (`config.IsPartialName`). Backups exclude the pattern.
+- **Every rclone copy passes `--inplace=false`**, so rclone writes `<name>.<hash>.partial`
+  and renames it, whatever `RCLONE_INPLACE` says. With `--immutable`, a truncated file under
+  its real name on the backup could never be corrected. rclone before 1.63 can't do this
+  and rejects the flag; the error shown is "rclone is too old — run: brew upgrade rclone".
+  A leftover `.partial` is reused and renamed when that file is next copied.
+- **A cut-off file in `inbox/` is replaced from the card.** Before copying, a file in
+  `inbox/` that is shorter than the card's file of the same path, and matches it byte for
+  byte as far as it goes, is removed and copied again. Any other file of that name is a
+  different photo: it is kept and imported, and the card is not safe to format until its
+  own file has been imported too.
 - **`outgestwatcher` watches only the top-level `processed/` directory**, never
   subdirectories. `YYYY/MM/` folders created by a prior outgest run must not trigger a
   re-scan of already-organised files.
@@ -565,8 +583,10 @@ user configured two copies, only one is provable) · `incomplete` (blocks).
 
 **Verdict.** `safe_to_format` is true iff every media file is `verified`, there are no
 `unhandled` files, and `backup_state` is `verified` or `not_configured`. A card with no
-media is safe. Copy errors from the card run are listed in `problems` as context but do
-not decide the verdict — the per-file check does.
+media is safe. A card with neither `DCIM/` nor the clip directory at check time was pulled
+out, not empty: it is never safe, and the problem says to insert it again. Copy errors
+from the card run are listed in `problems` as context but do not decide the verdict — the
+per-file check does.
 
 **Receipt.** `~/Photos/reports/YYYYMMDD_HHMMSS_<volume>.txt` (local time; never
 overwritten — a same-second re-check gets `-2`): verdict, card identity, counts, types,
