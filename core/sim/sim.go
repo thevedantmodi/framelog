@@ -555,6 +555,11 @@ func (s *sim) duplicatesParked() int {
 	return len(entries)
 }
 
+// catalogSnapshots lists the catalog snapshots on the backup drive, oldest first.
+func (s *sim) catalogSnapshots() ([]string, error) {
+	return filepath.Glob(filepath.Join(backup.CatalogDir(s.getBackupPath()), "catalog-*.db"))
+}
+
 func problemsText(r db.CardReport) string { return strings.Join(r.Problems, " | ") }
 
 // lastReadSummary returns the most recent verification read line from

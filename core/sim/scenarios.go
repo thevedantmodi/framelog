@@ -560,6 +560,104 @@ var scenarios = []scenario{
 			return nil
 		},
 	},
+	{
+		id:    "catalog-snapshot",
+		title: "The catalog is backed up too",
+		story: "Every backup also saves a dated snapshot of the catalog. Then the snapshot folder is blocked: photos and the card verdict must not suffer.",
+		run: func(s *sim, c *check) error {
+			if err := s.eject(); err != nil {
+				return err
+			}
+			if err := s.shoot("ARW"); err != nil {
+				return err
+			}
+			if _, _, err := s.insert(); err != nil {
+				return err
+			}
+			// The card check after the import added a report; save that too.
+			if _, err := s.command("backup_now"); err != nil {
+				return err
+			}
+			snaps, err := s.catalogSnapshots()
+			if err != nil {
+				return err
+			}
+			c.expect(len(snaps) > 1 && len(snaps) <= backup.MaxCatalogSnapshots, "%d snapshots on the drive", len(snaps))
+			if len(snaps) == 0 {
+				return nil
+			}
+			newest := snaps[len(snaps)-1]
+			c.expect(db.CheckIntegrity(newest) == nil, "newest snapshot is damaged")
+			live, err := db.PhotoCount(s.conn)
+			if err != nil {
+				return err
+			}
+			saved, err := db.SnapshotPhotoCount(newest)
+			c.expect(err == nil && saved == live, "snapshot lists %d photos (%v), the catalog %d", saved, err, live)
+			c.note("%d snapshots; newest %s lists all %d photos", len(snaps), filepath.Base(newest), saved)
+
+			if _, err := s.command("backup_now"); err != nil {
+				return err
+			}
+			again, err := s.catalogSnapshots()
+			if err != nil {
+				return err
+			}
+			c.expect(len(again) == len(snaps) && again[len(again)-1] == newest, "an unchanged catalog was saved again")
+			c.note("nothing changed → no new snapshot")
+
+			// A plain file where the folder belongs: every snapshot fails.
+			dir := backup.CatalogDir(s.getBackupPath())
+			if err := os.Rename(dir, dir+"-aside"); err != nil {
+				return err
+			}
+			if err := os.WriteFile(dir, nil, 0o644); err != nil {
+				return err
+			}
+			if err := s.eject(); err != nil {
+				return err
+			}
+			if err := s.shoot("ARW"); err != nil {
+				return err
+			}
+			_, r, err := s.insert()
+			if err != nil {
+				return err
+			}
+			describeReport(c, r)
+			c.expect(r.SafeToFormat && r.FilesNew == 1, "a failed snapshot must not change the card verdict")
+			st, err := s.command("status")
+			if err != nil {
+				return err
+			}
+			b, _ := st["backup"].(map[string]any)
+			c.expect(b != nil && b["last_outcome"] == "ok" && b["pending"] == false,
+				"a failed snapshot must not make the photo backup look failed: %v", st["backup"])
+			log, err := os.ReadFile(filepath.Join(s.photos, "framelog.log"))
+			if err != nil {
+				return err
+			}
+			c.expect(strings.Contains(string(log), "catalog snapshot failed"), "the failure should be in the log")
+			c.note("snapshot folder blocked → photo backup still ok, card still safe, failure logged")
+
+			if err := os.Remove(dir); err != nil {
+				return err
+			}
+			if err := os.Rename(dir+"-aside", dir); err != nil {
+				return err
+			}
+			if _, err := s.command("backup_now"); err != nil {
+				return err
+			}
+			after, err := s.catalogSnapshots()
+			if err != nil {
+				return err
+			}
+			c.expect(len(after) > 0 && after[len(after)-1] != newest, "the next backup should save a snapshot again")
+			c.note("folder unblocked → next backup saved a new snapshot")
+			return nil
+		},
+	},
 }
 
 // IDs lists every scenario ID in run order.

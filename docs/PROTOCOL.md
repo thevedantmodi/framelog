@@ -166,7 +166,8 @@ opening `report_path`.
 "Retry Backup" action). It shares ingest's running flag, so it returns
 `ingest_already_running` during an import and `ingest_paused` while paused.
 A completed attempt is `ok: true` whatever its outcome — the outcome is in
-`outcome` / `backup_error`, and is also recorded in `backup_runs`.
+`outcome` / `backup_error`, and is also recorded in `backup_runs`. It also saves a
+catalog snapshot (§13), whose own failure is only logged and never part of the reply.
 
 **Automatic backup retry:** after every ingest, the backup runs if anything
 was imported **or** a backup is pending (the last attempt failed, the drive
@@ -414,6 +415,9 @@ Card verification logs under `CORE` (the SD card watcher's prefix):
 followed by one `  problem: …` line per problem and `card report: <path>`.
 Backup failures log `[BACKUP] FAILED: <explanation> (N copied, M failed)` followed by up
 to 10 `  not backed up: <path>` lines.
+Catalog snapshots (§13) log one of `[BACKUP] catalog snapshot saved: <path> (N old removed)`,
+`[BACKUP] catalog unchanged since last snapshot: <path>` or
+`[BACKUP] WARN catalog snapshot failed (photo backup and earlier snapshots are not affected): <error>`.
 
 Frontend tails this file for the log viewer. No bare `print()` anywhere in the core.
 
@@ -433,6 +437,11 @@ Frontend tails this file for the log viewer. No bare `print()` anywhere in the c
 │   └── YYYYMMDD_HHMMSS_<volume>.txt
 ├── catalog.db                ← SQLite WAL; core writes, frontend reads immutable
 └── framelog.log              ← structured log
+
+<backup path>/                ← the drive chosen in Settings
+├── originals/YYYY/MM/DD/     ← copy of the library (rclone, never overwritten)
+└── catalog/                  ← dated catalog snapshots (§13)
+    └── catalog-YYYYMMDDTHHMMSSZ.db
 
 ~/Library/LaunchAgents/
 └── com.framelog.core.plist   ← installed by `framelogd install` (FL-303)
@@ -591,3 +600,29 @@ Every known type defaults to on so nothing becomes `ignored` without the user ch
 `.xml`, `.xmp` and `.png` can never be imported. Turning a type off does not affect
 outgest: exports of every known type are still filed.
 
+## 13. Catalog snapshots on the backup drive
+
+After every photo backup in which rclone ran against a mounted drive (outcome `ok` or
+`failed`; after an import or from `backup_now`), the core saves a snapshot of `catalog.db`
+as `<backup>/catalog/catalog-YYYYMMDDTHHMMSSZ.db` (UTC; no colons, for exFAT).
+
+- **Consistent:** made with `VACUUM INTO` over its own read-only connection, so it includes
+  rows still in the write-ahead log and never blocks `status`. It is a single self-contained
+  file with no `-wal` or `-shm`.
+- **Never half-written:** made on the local disk, passed through `PRAGMA integrity_check`,
+  copied to `catalog-incomplete.partial` on the drive, flushed, read back and compared by
+  SHA-256, and only then renamed. An interrupted run leaves at most the `.partial` file,
+  which the next run replaces.
+- **Skipped when unchanged:** if the newest snapshot is intact and has the same content
+  (ignoring `backup_runs`, which gains a row on every backup), no new one is saved.
+- **The newest 10 are kept** (`backup.MaxCatalogSnapshots`). Older ones are deleted only
+  after the new one is in place, and only regular files with exactly the name above. An old
+  snapshot is kept beyond the limit if it lists **more** photos than the new one, or cannot
+  be read: Framelog never removes photos from the catalog, so a smaller catalog means it was
+  emptied or damaged, and no number of later backups may push out the good copy.
+- **Never affects photos:** a failed snapshot is only logged (§7). It does not change the
+  backup's outcome or `pending`, and card verification does not look at it. The next backup
+  tries again. There is no `status` field for it.
+
+The card check runs after the backup, so an import's own card report is in the *next*
+snapshot, not the one saved by that import.

@@ -629,6 +629,12 @@ func (p *Pipeline) runBackup(backupPath string, expected int) db.BackupRun {
 		if err := db.InsertBackupRun(p.DB, run); err != nil {
 			p.Logger.Log(logging.PrefixBackup, fmt.Sprintf("WARN could not record backup run: %v", err))
 		}
+		// rclone ran against a mounted drive. Also after a partial failure:
+		// one photo that never copies must not leave the catalog without a
+		// backup. Last, so the snapshot includes the row above.
+		if run.Outcome == db.BackupOK || run.Outcome == db.BackupFailed {
+			p.snapshotCatalog(backupPath)
+		}
 	}()
 
 	if p.RclonePath == "" {

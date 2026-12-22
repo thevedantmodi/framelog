@@ -205,7 +205,7 @@ Lightroom's relationship to `originals/`.
   Full-hash verification still decides the verdict and catches a wrong quick match.
   See `PROTOCOL.md §11`.
 - **FL-708 ✓ — End-to-end simulator** — `core/sim` + `make sim`: the real pipeline
-  against a generated α7C II card with fake macOS tools, nine narrated scenarios,
+  against a generated α7C II card with fake macOS tools, eleven narrated scenarios,
   also run in CI as `go test ./sim`.
 - **FL-707 ✓ — Configurable file types** — known camera types (all on by default) can be
   switched off; custom extensions can be added; switched-off types are "ignored" on the
@@ -213,6 +213,9 @@ Lightroom's relationship to `originals/`.
 - **FL-709 ✓ — Aperture panel** — the text menu is replaced by a SwiftUI panel
   (`PanelController`, floats and can stay open): a dial for progress and verdict, recent cards, receipts
   with every file (`card_report`), settings. Liquid Glass controls, light and dark.
+
+- **FL-710 ✓ — Catalog backup** — every photo backup also saves a checked, dated snapshot
+  of `catalog.db` on the backup drive; the newest 10 are kept. See `PROTOCOL.md §13`.
 
 ### FL-404 follow-up ✓
 

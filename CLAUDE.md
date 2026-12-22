@@ -14,7 +14,8 @@ historical — do not restore them.
 core/         Go module (github.com/thevedantmodi/framelog/core)
   cmd/framelogd/    main package: run/install/uninstall/--version
   activity/         live progress tracker (phase/done/total) read by status
-  backup/           rclone wrapper; IsDriveMounted; DestDir
+  backup/           rclone wrapper; IsDriveMounted; DestDir; dated catalog
+                    snapshots on the backup drive (catalog.go)
   cardverify/       end-to-end "safe to format" check, instant card preview,
                     quick-hash backfill, plain-text receipts
   config/           all paths and constants (single source of truth);
@@ -193,6 +194,12 @@ than `t.TempDir()` (which produces long paths under the test cache). See
   `files_kept` (a warning), not failures, so they don't trigger the
   pending-backup retry loop. `--modify-window 1s` must stay: exFAT rounds
   file times, and without it every backup re-hashes the whole library.
+- A failed catalog snapshot is only logged: it never changes the photo
+  backup's outcome, `pending`, or a card's verdict. Pruning keeps the newest
+  10 but never deletes a snapshot listing more photos than the new one, so an
+  emptied catalog can't push out the good copy. Snapshots use their own
+  read-only connection because the daemon's pool has one connection and
+  `status` needs it. See PROTOCOL.md §13.
 - `outgestwatcher` watches only the top-level `processed/` directory, never
   subdirectories. Deliberate: `YYYY/MM/` folders created by a prior outgest run
   must not trigger a re-scan of already-organised files.
