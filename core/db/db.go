@@ -179,6 +179,9 @@ CREATE TABLE IF NOT EXISTS backup_runs (
 	if err := ensureColumn(db, "backup_runs", "files_kept", "INTEGER"); err != nil {
 		return err
 	}
+	if err := ensureColumn(db, "backup_runs", "catalog_error", "TEXT"); err != nil {
+		return err
+	}
 	if err := ensureColumn(db, "card_reports", "files_ignored", "INTEGER"); err != nil {
 		return err
 	}
@@ -515,6 +518,10 @@ type BackupRun struct {
 	// up; the backup kept the earlier (camera) version. Not a failure.
 	FilesKept int
 	Error     string // human-readable (rclonerun.Explain), "" on success
+	// CatalogError says why the catalog snapshot after this backup failed, ""
+	// if it didn't. Only on the run RunBackup returns: the row is inserted
+	// before the snapshot, and SetCatalogError fills it in after.
+	CatalogError string
 }
 
 // InsertBackupRun records one backup attempt.
@@ -525,6 +532,29 @@ INSERT INTO backup_runs
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.StartedAt, r.FinishedAt, r.Destination, r.Outcome, r.FilesCopied, r.FilesFailed, r.FilesKept, r.Error)
 	return err
+}
+
+// SetCatalogError records on the newest backup_runs row how its catalog
+// snapshot went: a plain sentence, or "" if it was saved. A row that never gets
+// this (no drive, or the daemon was killed first) keeps NULL: not tried.
+func SetCatalogError(db *sql.DB, msg string) error {
+	_, err := db.Exec(
+		"UPDATE backup_runs SET catalog_error = ? WHERE id = (SELECT MAX(id) FROM backup_runs)", msg)
+	return err
+}
+
+// LastCatalogError returns how the most recent catalog snapshot tried on
+// destination went: "" if it was saved or none was ever tried there. Runs that
+// tried none are skipped, so unplugging the drive doesn't clear a failure.
+func LastCatalogError(db *sql.DB, destination string) (string, error) {
+	var msg string
+	err := db.QueryRow(`
+SELECT catalog_error FROM backup_runs
+WHERE catalog_error IS NOT NULL AND destination = ? ORDER BY id DESC LIMIT 1`, destination).Scan(&msg)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return msg, err
 }
 
 // LastBackupRun returns the most recent backup attempt, or nil if none.

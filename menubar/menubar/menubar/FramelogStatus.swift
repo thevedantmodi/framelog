@@ -315,6 +315,7 @@ final class FramelogStatus: ObservableObject {
     private var lastSeenCardID: Int?
     private var lastSeenBackupRunAt: String?
     private var lastSeenPreviewKey: String?
+    private var lastSeenCatalogError = ""
     private var runTracker = RunTracker()
 
     // Version stamped into the app bundle at build time — same source as framelogd's
@@ -477,7 +478,10 @@ final class FramelogStatus: ObservableObject {
             card: CardInfo(json: status["last_card"] as? [String: Any]),
             preview: PreviewInfo(json: status["card_preview"] as? [String: Any]))
         warnings =
-            [panel.backup.flatMap { backupProblemLine($0, configured: panel.backupConfigured) }]
+            [
+                panel.backup.flatMap { backupProblemLine($0, configured: panel.backupConfigured) },
+                panel.backup.flatMap { catalogProblemLine($0, configured: panel.backupConfigured) },
+            ]
             .compactMap { $0 } + capabilityWarnings(caps)
         if status["file_types"] != nil {
             fileTypes = FileTypeInfo.list(json: status["file_types"])
@@ -551,8 +555,14 @@ final class FramelogStatus: ObservableObject {
             {
                 postNotification(title: n.title, body: n.body)
             }
+            if let backup,
+                let n = catalogFailureNotification(backup, previousError: lastSeenCatalogError)
+            {
+                postNotification(title: n.title, body: n.body)
+            }
         }
         hasSeededReports = true
+        lastSeenCatalogError = backup?.catalogError ?? lastSeenCatalogError
         lastSeenCardID = card?.id ?? lastSeenCardID
         lastSeenBackupRunAt = backup?.lastRunAt ?? lastSeenBackupRunAt
         lastSeenPreviewKey = previewKey ?? lastSeenPreviewKey

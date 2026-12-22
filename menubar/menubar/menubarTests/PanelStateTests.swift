@@ -50,6 +50,23 @@ final class PanelStateTests: XCTestCase {
 
     private func hero(_ s: PanelInput) -> Hero { makeHero(s, now: now) }
 
+    func testCatalogWarning() {
+        var s = input()
+        s.backup?.catalogError = "Backup drive is full"
+        XCTAssertEqual(hero(s).kind, .attention)
+        XCTAssertEqual(hero(s).title, "Catalog isn’t backed up")
+        XCTAssertEqual(hero(s).subtitle, "Backup drive is full")
+        XCTAssertEqual(hero(s).action, .retryBackup)
+
+        s.backupMounted = false
+        XCTAssertEqual(hero(s).kind, .ready, "Retry can't help without the drive")
+
+        s = input()
+        s.backup = backup(pending: true, outcome: "failed", error: "Backup drive is full")
+        s.backup?.catalogError = "Backup drive is full"
+        XCTAssertEqual(hero(s).title, "Backup isn’t finished", "missing photos matter more")
+    }
+
     // MARK: Core states
 
     func testCoreStates() {

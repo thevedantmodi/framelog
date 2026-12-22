@@ -74,6 +74,16 @@ func TestReportProvider(t *testing.T) {
 	if sum, _ := rp.Backup(); sum.Pending {
 		t.Error("successful latest run should clear pending")
 	}
+	db.SetCatalogError(conn, "Backup drive is full")
+	if sum, _ := rp.Backup(); sum.CatalogError != "Backup drive is full" || sum.Pending || sum.LastOutcome != db.BackupOK {
+		t.Errorf("catalog error should be a warning only: %+v", sum)
+	}
+	first := backupDir
+	backupDir = t.TempDir()
+	if sum, _ := rp.Backup(); sum.CatalogError != "" {
+		t.Error("another drive's catalog error should not show")
+	}
+	backupDir = first
 	p.SetBackupPath("")
 	if sum, _ := rp.Backup(); sum.Pending {
 		t.Error("backup disabled should never be pending")

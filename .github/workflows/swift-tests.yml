@@ -1,0 +1,22 @@
+name: Swift tests
+
+# Shows a broken app on the pull request, before merging: merging a fix or feat
+# starts a release. Kept out of ci.yml because auto-release.yml waits for that
+# one before tagging, and a Mac from GitHub can take many minutes to arrive.
+on:
+  pull_request:
+    paths:
+      - 'menubar/**'
+      - 'scripts/test-swift.sh'
+      - '.github/workflows/swift-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  swift:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift tests
+        run: scripts/test-swift.sh CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=

@@ -6,7 +6,7 @@
 #
 # It never picks a version: merging a PR (auto-release.yml) or `make bump` does
 # that and pushes the tag. Only the build and publish steps of release.yml run
-# here, plus the Swift tests, which CI doesn't run. Keep the two in step.
+# here. Keep the two in step.
 #
 # Safe to run again: if the GitHub release exists, only the tap is checked.
 set -euo pipefail
@@ -136,10 +136,7 @@ step() { # name, command...: run in the background, keep the output in a log
 	("$@") >"$WORK/$name.log" 2>&1 &
 }
 go_tests() { cd "$SRC/core" && go vet ./... && go test ./... -race; }
-swift_tests() {
-	cd "$SRC/menubar/menubar" && xcodebuild test -project menubar.xcodeproj -scheme menubar \
-		-destination 'platform=macOS' -derivedDataPath "$WORK/dd-test"
-}
+swift_tests() { "$SRC/scripts/test-swift.sh" -derivedDataPath "$WORK/dd-test"; }
 build_dmg() {
 	# cd, not make -C: the Makefile uses $(PWD).
 	cd "$SRC" && make dmg XCODE_EXTRA_FLAGS="-derivedDataPath $WORK/dd-build CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO"

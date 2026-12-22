@@ -132,6 +132,27 @@ final class ReportingTests: XCTestCase {
         XCTAssertEqual(BackupInfo(json: ["last_outcome": "ok"])?.filesKept, 0, "older daemon")
     }
 
+    func testCatalogBackupWarning() {
+        var b = backup("ok", pending: false)
+        XCTAssertNil(catalogProblemLine(b, configured: true))
+        XCTAssertNil(catalogFailureNotification(b, previousError: ""))
+        b.catalogError = "Backup drive is full"
+        XCTAssertEqual(
+            catalogProblemLine(b, configured: true), "Catalog not backed up: Backup drive is full")
+        XCTAssertNil(catalogProblemLine(b, configured: false))
+        XCTAssertNil(backupProblemLine(b, configured: true), "the photos are fine")
+        XCTAssertEqual(
+            catalogFailureNotification(b, previousError: "")?.body,
+            "Backup drive is full. This is separate from your photos.")
+        XCTAssertNil(catalogFailureNotification(b, previousError: "Backup drive is full"), "once only")
+
+        XCTAssertEqual(BackupInfo(json: ["catalog_error": "x"])?.catalogError, "x")
+        XCTAssertEqual(BackupInfo(json: ["last_outcome": "ok"])?.catalogError, "", "older daemon")
+        XCTAssertEqual(
+            backupNowMessage(["ok": true, "outcome": "ok", "catalog_error": "Backup drive is full"]),
+            "Photos backed up, but not the catalog: Backup drive is full")
+    }
+
     func testBackupFailureNotification() {
         XCTAssertNil(backupFailureNotification(backup("ok", pending: false)))
         let n = backupFailureNotification(backup("failed", pending: true, error: "Backup drive is full"))

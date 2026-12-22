@@ -44,6 +44,9 @@ struct BackupInfo: Equatable {
     // backup kept the earlier (camera) version. Not a failure.
     var filesKept: Int = 0
     var path: String = ""  // configured backup root
+    // Why the catalog couldn't be saved on the drive; "" when it was. The
+    // photos themselves are backed up separately.
+    var catalogError: String = ""
 }
 
 extension BackupInfo {
@@ -57,7 +60,8 @@ extension BackupInfo {
             lastSuccessAt: json["last_success_at"] as? String ?? "",
             filesFailed: json["files_failed"] as? Int ?? 0,
             filesKept: json["files_kept"] as? Int ?? 0,
-            path: json["path"] as? String ?? "")
+            path: json["path"] as? String ?? "",
+            catalogError: json["catalog_error"] as? String ?? "")
     }
 }
 
@@ -265,6 +269,20 @@ func backupFailureNotification(_ b: BackupInfo) -> (title: String, body: String)
     return ("Backup failed", body)
 }
 
+// The catalog is backed up after the photos and can fail on its own. Shown
+// beside any photo backup problem, not instead of it.
+func catalogProblemLine(_ b: BackupInfo, configured: Bool) -> String? {
+    guard configured, !b.catalogError.isEmpty else { return nil }
+    return "Catalog not backed up: \(b.catalogError)"
+}
+
+// Notification when the catalog backup starts failing, or nil. Only the first
+// failure in a row notifies; the panel keeps the warning until one works.
+func catalogFailureNotification(_ b: BackupInfo, previousError: String) -> (title: String, body: String)? {
+    guard !b.catalogError.isEmpty, previousError.isEmpty else { return nil }
+    return ("Catalog not backed up", "\(b.catalogError). This is separate from your photos.")
+}
+
 // MARK: - Command results
 
 // Message for a verify_card response (nil json = core unreachable).
@@ -288,7 +306,11 @@ func backupNowMessage(_ json: [String: Any]?) -> String {
     if json["ok"] as? Bool == true {
         let copied = json["files_copied"] as? Int ?? 0
         switch json["outcome"] as? String {
-        case "ok": return "Backup complete — \(plural(copied, "file", "files")) copied"
+        case "ok":
+            if let e = json["catalog_error"] as? String, !e.isEmpty {
+                return "Photos backed up, but not the catalog: \(e)"
+            }
+            return "Backup complete — \(plural(copied, "file", "files")) copied"
         case "drive_missing": return "Backup drive isn't connected"
         case "rclone_missing": return "rclone isn't installed"
         default:
