@@ -56,6 +56,7 @@ final class TooltipTracker: NSView {
         guard let window, window.isVisible, let screen = window.screen ?? NSScreen.main else { return }
         let label = NSTextField(wrappingLabelWithString: text)
         label.font = .systemFont(ofSize: 11.5)
+        label.alignment = .center
         label.isSelectable = false
         label.preferredMaxLayoutWidth = 240
         let fit = label.fittingSize
