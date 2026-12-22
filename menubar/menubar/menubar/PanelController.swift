@@ -42,19 +42,20 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func setUpPanel() {
-        let background = NSVisualEffectView(frame: NSRect(origin: .zero, size: panelSize))
-        background.material = .popover
-        background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 16
-        background.layer?.cornerCurve = .continuous
-        background.layer?.masksToBounds = true
         let content = FirstClickHostingView(rootView: ContentView().environmentObject(status))
         content.frame = NSRect(origin: .zero, size: panelSize)
-        content.autoresizingMask = [.width, .height]
-        background.addSubview(content)
+        // The system's own Liquid Glass, as on macOS's menu bar panels.
+        let glass = NSGlassEffectView(frame: content.frame)
+        glass.cornerRadius = 16
+        glass.contentView = content
+        // Without this clip the window's shadow has square corners.
+        let clip = NSView(frame: content.frame)
+        clip.wantsLayer = true
+        clip.layer?.cornerRadius = 16
+        clip.layer?.masksToBounds = true
+        clip.addSubview(glass)
 
-        panel.contentView = background
+        panel.contentView = clip
         panel.setContentSize(panelSize)
         panel.isOpaque = false
         panel.backgroundColor = .clear
