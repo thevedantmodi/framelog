@@ -211,15 +211,11 @@ final class ReportingTests: XCTestCase {
         XCTAssertEqual(
             outgestNowMessage(["ok": true, "moved": 2, "skipped": 0, "failed": 0]), "Filed 2 files")
         XCTAssertEqual(
-            outgestNowMessage(["ok": true, "moved": 0, "skipped": 3, "skipped_different": 3, "failed": 0]),
-            "3 exports not filed: a different version is already there. See log")
+            outgestNowMessage(["ok": true, "moved": 1, "new_versions": 1, "skipped": 0, "failed": 0]),
+            "Filed 1 file · 1 new version kept next to the old")
         XCTAssertEqual(
-            outgestNowMessage(["ok": true, "moved": 1, "skipped": 3, "skipped_different": 1, "failed": 1]),
-            "Filed 1 file · 1 failed · 2 already filed · 1 export not filed: a different version is already there. See log"
-        )
-        XCTAssertEqual(
-            outgestNowMessage(["ok": true, "moved": 0, "skipped": 3, "failed": 0]),
-            "3 skipped, name already filed", "older core")
+            outgestNowMessage(["ok": true, "moved": 3, "new_versions": 2, "skipped": 1, "failed": 1]),
+            "Filed 3 files · 2 new versions kept next to the old · 1 already filed · 1 failed, see log")
         XCTAssertEqual(
             outgestNowMessage(["ok": false, "error": "outgest_already_running"]),
             "Already filing exports")

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -49,14 +50,13 @@ const (
 	ResultMoved   Result = "moved"
 	ResultSkipped Result = "skipped"
 	ResultFailed  Result = "failed"
-	// ResultSkippedDifferent is a skip where the filed file with the same name
-	// has different content, such as a re-export. Left alone, but reported:
-	// the user has to pick a version.
-	ResultSkippedDifferent Result = "skipped_different"
+	// ResultMovedNewVersion is a move where a different file already had the
+	// name, such as a re-export: it was filed next to it as "name-2.jpg".
+	ResultMovedNewVersion Result = "moved_new_version"
 )
 
-// Counts tallies the per-run outcomes. Skipped includes SkippedDifferent.
-type Counts struct{ Moved, Skipped, SkippedDifferent, Failed int }
+// Counts tallies the per-run outcomes. Moved includes NewVersions.
+type Counts struct{ Moved, NewVersions, Skipped, Failed int }
 
 // Pipeline holds resolved dependencies for an outgest run.
 type Pipeline struct {
@@ -126,14 +126,15 @@ const captureLayout = "2006:01:02 15:04:05"
 //     os.Rename is safe here because source and dest are on the same
 //     filesystem — destDir is always under filepath.Dir(path), never a
 //     cross-volume move.
-//  3. If dest already exists → ResultSkipped when it has the same content
-//     (idempotent on repeated runs), ResultSkippedDifferent when it doesn't.
-//     Neither touches the files.
+//  3. If dest already exists with the same content → ResultSkipped (idempotent
+//     on repeated runs). With different content, such as a re-export, the
+//     next free "name-2.jpg", "name-3.jpg" … is used. Nothing filed earlier
+//     is ever replaced.
 //  4. MkdirAll + Rename.
 //  5. Extract hash8 from filename; if found, UpdateStatusByHashPrefix →
 //     StatusPublished. A false return (no DB row) is silently ignored —
 //     the file may predate the catalog.
-//  6. Return ResultMoved.
+//  6. Return ResultMoved, or ResultMovedNewVersion.
 func (p *Pipeline) OrganizeFile(path string) (Result, error) {
 	// Step 1: capture date for the YYYY/MM destination.
 	meta, err := exif.ReadExif(path, p.ExiftoolPath)
@@ -152,21 +153,14 @@ func (p *Pipeline) OrganizeFile(path string) (Result, error) {
 		fmt.Sprintf("%04d", captureTime.Year()),
 		fmt.Sprintf("%02d", int(captureTime.Month())),
 	)
-	dest := filepath.Join(destDir, filepath.Base(path))
 
 	// Step 3: already organized on a previous run → idempotent skip.
-	if _, err := os.Stat(dest); err == nil {
-		same, err := sameContent(path, dest)
-		if err != nil {
-			return p.fail(path, fmt.Errorf("compare with filed copy: %w", err))
-		}
-		if same {
-			return ResultSkipped, nil
-		}
-		p.Logger.Log(logging.PrefixOutgest, fmt.Sprintf(
-			"not filed: %s, a different version is already in %04d/%02d",
-			filepath.Base(path), captureTime.Year(), int(captureTime.Month())))
-		return ResultSkippedDifferent, nil
+	dest, version, err := freeName(path, destDir)
+	if err != nil {
+		return p.fail(path, fmt.Errorf("compare with filed copy: %w", err))
+	}
+	if dest == "" {
+		return ResultSkipped, nil
 	}
 
 	// Step 4: create the subdirectory and move the file.
@@ -178,7 +172,7 @@ func (p *Pipeline) OrganizeFile(path string) (Result, error) {
 	}
 
 	// Step 5: update catalog status if the filename contains a hash8 segment.
-	if hash8, ok := db.ExtractHashPrefix(filepath.Base(dest)); ok {
+	if hash8, ok := db.ExtractHashPrefix(filepath.Base(path)); ok {
 		_, err := db.UpdateStatusByHashPrefix(p.DB, hash8, db.StatusPublished)
 		if err != nil {
 			// A real DB error (not "no row matched") — log and fail so the
@@ -188,7 +182,39 @@ func (p *Pipeline) OrganizeFile(path string) (Result, error) {
 		// false return (no row matched) is silently ignored per spec.
 	}
 
+	if version > 1 {
+		p.Logger.Log(logging.PrefixOutgest, fmt.Sprintf(
+			"filed as a new version: %s → %04d/%02d/%s",
+			filepath.Base(path), captureTime.Year(), int(captureTime.Month()), filepath.Base(dest)))
+		return ResultMovedNewVersion, nil
+	}
 	return ResultMoved, nil
+}
+
+// freeName returns where path goes in destDir and which version of that name it
+// is: 1 for its own name, 2 for "name-2.jpg" and so on. dest is "" when one of
+// the versions already there has the same content.
+func freeName(path, destDir string) (dest string, version int, err error) {
+	base := filepath.Base(path)
+	ext := filepath.Ext(base)
+	dest = filepath.Join(destDir, base)
+	for version = 1; ; version++ {
+		if version > 1 {
+			dest = filepath.Join(destDir, fmt.Sprintf("%s-%d%s", strings.TrimSuffix(base, ext), version, ext))
+		}
+		if _, err := os.Lstat(dest); errors.Is(err, os.ErrNotExist) {
+			return dest, version, nil
+		} else if err != nil {
+			return "", 0, err
+		}
+		same, err := sameContent(path, dest)
+		if err != nil {
+			return "", 0, err
+		}
+		if same {
+			return "", 0, nil
+		}
+	}
 }
 
 // sameContent compares sizes first, so two versions of a large export are
@@ -260,9 +286,9 @@ func (p *Pipeline) RunOutgest() (Counts, error) {
 			counts.Moved++
 		case ResultSkipped:
 			counts.Skipped++
-		case ResultSkippedDifferent:
-			counts.Skipped++
-			counts.SkippedDifferent++
+		case ResultMovedNewVersion:
+			counts.Moved++
+			counts.NewVersions++
 		case ResultFailed:
 			counts.Failed++
 		}

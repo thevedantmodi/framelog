@@ -115,7 +115,8 @@ contents, so two shots from the same second get different names. The original
 camera name is listed on the card's receipt.
 
 Exports keep the name you give them. Leave the date, time and code in the name so
-Framelog can match the export to its original.
+Framelog can match the export to its original. If you export the same photo again,
+both are kept: the newer one gets `-2` at the end of its name.
 
 ### If you lose the catalog
 

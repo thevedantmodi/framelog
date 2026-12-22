@@ -202,7 +202,7 @@ Pause state is in-memory only — it resets to unpaused on every daemon restart
 
 ```json
 {"protocol_version": 1, "ok": true, "imported": 3, "skipped": 1, "failed": 0}
-{"protocol_version": 1, "ok": true, "moved": 2, "skipped": 0, "skipped_different": 0, "failed": 0}
+{"protocol_version": 1, "ok": true, "moved": 2, "new_versions": 0, "skipped": 0, "failed": 0}
 {"protocol_version": 1, "ok": true, "ingest_running": false, "outgest_running": false,
  "photo_count": 4213, "last_import": "2026-06-20T14:02:00Z", "backup_drive_mounted": true,
  "backup_configured": true, "daemon_version": "0.4.0", "paused": false,
@@ -242,9 +242,10 @@ Pause state is in-memory only — it resets to unpaused on every daemon restart
 {"protocol_version": 1, "ok": false, "error": "internal_error"}
 ```
 
-`outgest_now`'s `skipped` counts exports left in `processed/` because a file with that name
-is already in the month folder. `skipped_different` is the part of those whose content
-differs (a re-export); the log names them. Neither file is ever touched.
+`outgest_now` never replaces a filed export. If a file with that name but different content
+is already in the month folder (a re-export), the new one is filed next to it as
+`name-2.jpg`, then `-3` and so on; `new_versions` is how many of `moved` were. `skipped` counts
+exports left in `processed/` because an identical file is already filed.
 
 **Concurrency:** the core holds its own mutex around `RunIngest`/`RunOutgest` and returns
 `ingest_already_running` / `outgest_already_running` rather than queuing. The frontend

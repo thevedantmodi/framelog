@@ -349,10 +349,10 @@ type outgestOKResp struct {
 	ProtocolVersion int `json:"protocol_version"`
 	OK              bool `json:"ok"`
 	Moved           int `json:"moved"`
-	Skipped         int `json:"skipped"`
-	// Part of Skipped: a different version is already filed under that name.
-	SkippedDifferent int `json:"skipped_different"`
-	Failed          int `json:"failed"`
+	// Part of Moved: filed as "name-2.jpg" because a different file had the name.
+	NewVersions int `json:"new_versions"`
+	Skipped     int `json:"skipped"`
+	Failed      int `json:"failed"`
 }
 
 type setBackupPathOKResp struct {
@@ -508,8 +508,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		}
 		s.writeResp(conn, outgestOKResp{
 			ProtocolVersion: 1, OK: true,
-			Moved: counts.Moved, Skipped: counts.Skipped,
-			SkippedDifferent: counts.SkippedDifferent, Failed: counts.Failed,
+			Moved: counts.Moved, NewVersions: counts.NewVersions,
+			Skipped: counts.Skipped, Failed: counts.Failed,
 		})
 
 	case "status":
