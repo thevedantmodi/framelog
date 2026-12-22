@@ -1,4 +1,4 @@
-.PHONY: build build-go build-swift bundle dmg release sha test bump publish clean
+.PHONY: build build-go build-swift bundle dmg release sha test test-go test-swift bump publish clean
 
 VERSION      := $(shell cat VERSION)
 XCODE_PROJECT := menubar/menubar/menubar.xcodeproj
@@ -15,8 +15,9 @@ build-go:
 		-o framelogd \
 		./cmd/framelogd
 
+# pipefail: the grep only shortens the output, it must not hide a failed build.
 build-swift:
-	xcodebuild \
+	set -o pipefail; xcodebuild \
 		-project $(XCODE_PROJECT) \
 		-scheme $(SCHEME) \
 		-configuration Release \
@@ -26,13 +27,12 @@ build-swift:
 		CONFIGURATION_BUILD_DIR=$(PWD)/$(APP_BUILD_DIR) \
 		$(XCODE_EXTRA_FLAGS) \
 		build \
-		| grep -E "error:|Build succeeded|BUILD FAILED" || true
+		| { grep -E "error:|BUILD SUCCEEDED|BUILD FAILED" || true; }
 
 # Copy framelogd into the app bundle so "Install Core" can find it.
 bundle: build
-	@# build-swift pipes xcodebuild through grep, which hides a failed
-	@# Swift build — refuse to bundle an app with no executable (0.18.0
-	@# shipped a DMG that held only framelogd this way).
+	@# Refuse to bundle an app with no executable (0.18.0 shipped a DMG that
+	@# held only framelogd).
 	@test -x $(APP)/Contents/MacOS/Framelog || \
 		{ echo "error: Swift build failed: $(APP)/Contents/MacOS/Framelog is missing"; exit 1; }
 	cp core/framelogd $(APP)/Contents/MacOS/framelogd
@@ -57,14 +57,13 @@ release: dmg sha
 sha:
 	@shasum -a 256 $(DMG)
 
-test:
+test: test-go test-swift
+
+test-go:
 	cd core && go test ./... -race
-	xcodebuild \
-		-project $(XCODE_PROJECT) \
-		-scheme $(SCHEME) \
-		-destination 'platform=macOS' \
-		test \
-		| grep -E "PASS|FAIL|error:" || true
+
+test-swift:
+	scripts/test-swift.sh
 
 bump:
 	@set -e; \

@@ -19,12 +19,10 @@ titles of all PRs merged since the last version tag. The highest one wins:
 
 It then runs the Go tests, commits the new `VERSION`, tags it, and
 runs `release.yml` to build and publish. There is no pause after merging, so
-**try the app from the PR's branch first**. Swift tests are not run by CI, so for
-Swift changes also run them on your Mac before merging:
-
-```bash
-xcodebuild test -project menubar/menubar/menubar.xcodeproj -scheme menubar -destination 'platform=macOS'
-```
+**try the app from the PR's branch first**. A PR that changes the app also gets a
+"Swift tests" check. It needs one of GitHub's Macs, so it can be slow to start; on
+your own Mac `make test-swift` is quicker. The release build runs the Swift tests
+again and publishes nothing if they fail.
 
 - **Hold a PR back:** add the `no-release` label before merging. Its code still
   ships with the next release, whichever PR causes that.
@@ -116,7 +114,9 @@ Version guidelines:
 make test
 ```
 
-All Go tests must pass under the race detector. Fix any failures before tagging.
+It runs the Go tests (with the race detector) and the Swift tests, and stops with
+an error if any fail. `make test-go` and `make test-swift` run one half. Fix any
+failures before tagging.
 
 ### 3 — Commit, tag, push
 
@@ -133,7 +133,7 @@ The tag push triggers the release CI workflow
 
 1. Verifies the tag matches `VERSION` (fails fast if they diverge)
 2. Builds `framelogd` with `-ldflags "-X main.Version=<VERSION>"`
-3. Builds `Framelog.app` with `MARKETING_VERSION=<VERSION>` (unsigned)
+3. Runs the Swift tests, then builds `Framelog.app` with `MARKETING_VERSION=<VERSION>` (unsigned)
 4. Bundles `framelogd` into `Framelog.app/Contents/MacOS/`
 5. Creates `Framelog-<VERSION>.dmg`
 6. Opens a GitHub Release and uploads the DMG. The notes are the install

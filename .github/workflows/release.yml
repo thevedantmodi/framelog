@@ -49,6 +49,11 @@ jobs:
         id: ver
         run: echo "V=$(cat VERSION)" >> "$GITHUB_OUTPUT"
 
+      # The last check before anything is public. swift-tests.yml runs them on
+      # the pull request too, but it can be merged without waiting for that.
+      - name: Swift tests
+        run: scripts/test-swift.sh CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+
       - name: Build Go binary
         run: |
           cd core

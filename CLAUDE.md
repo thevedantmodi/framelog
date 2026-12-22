@@ -104,8 +104,9 @@ backup or verification behaviour, add or update a scenario in
 titles of the PRs merged since the last tag: `fix:`/`perf:` = patch, `feat:` =
 minor, other types = no release. It runs the Go tests, bumps
 `VERSION`, tags, and publishes. So the PR title is a release decision, and the
-app must be tried **before** merging. CI does not run the Swift tests: run
-`xcodebuild test` locally before merging a Swift change. Add the `no-release` label to hold a PR
+app must be tried **before** merging. `swift-tests.yml` runs the Swift tests on PRs
+that touch the app, and `release.yml` again before publishing; `make test-swift` is
+the quick way locally. Add the `no-release` label to hold a PR
 back (it ships with the next release). A breaking change (`feat!:`) blocks
 automatic releases until it is released by hand. Full details:
 `docs/RELEASE_RUNBOOK.md`.
@@ -114,9 +115,7 @@ Releasing by hand:
 
 ```bash
 git checkout main && git pull        # merge feature PRs first
-make test                            # Go + Swift (Makefile hides Swift
-                                     # failures — check the output, or run
-                                     # xcodebuild test directly)
+make test                            # Go + Swift; fails if either does
 make bump                            # prompts for the new version
 ```
 
@@ -204,7 +203,8 @@ than `t.TempDir()` (which produces long paths under the test cache). See
   `files_kept` (a warning), not failures, so they don't trigger the
   pending-backup retry loop. `--modify-window 1s` must stay: exFAT rounds
   file times, and without it every backup re-hashes the whole library.
-- A failed catalog snapshot is only logged: it never changes the photo
+- A failed catalog snapshot is only a warning (log, `backup.catalog_error`,
+  panel): it never changes the photo
   backup's outcome, `pending`, or a card's verdict. Pruning keeps the newest
   10 but never deletes a snapshot listing more photos than the new one, so an
   emptied catalog can't push out the good copy. Snapshots use their own
