@@ -219,23 +219,27 @@ struct HomePage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let action = hero.action { mainButton(action) }
-            HStack(spacing: 6) {
-                ToolButton(
-                    label: "Sort inbox", symbol: "square.and.arrow.down", busy: status.isRunning(.ingest)
-                ) { status.run(.ingest) }
-                .disabled(!idle)
-                .help("Moves photos from inbox to originals, sorted by date. Cards import on their own.")
-                ToolButton(label: "Sort exports", symbol: "folder", busy: status.isRunning(.outgest)) {
-                    status.run(.outgest)
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    ToolButton(
+                        label: "Sort inbox", symbol: "square.and.arrow.down", busy: status.isRunning(.ingest)
+                    ) { status.run(.ingest) }
+                    .disabled(!idle)
+                    .help("Moves photos from inbox to originals, sorted by date. Cards import on their own.")
+                    ToolButton(label: "Sort exports", symbol: "folder", busy: status.isRunning(.outgest)) {
+                        status.run(.outgest)
+                    }
+                    .disabled(!up || s.isPaused)
+                    .help("Moves finished exports in processed into folders by year and month")
                 }
-                .disabled(!up || s.isPaused)
-                .help("Moves finished exports in processed into folders by year and month")
-                ToolButton(
-                    label: s.isPaused ? "Resume" : "Pause",
-                    symbol: s.isPaused ? "play" : "pause"
-                ) { status.togglePause() }
-                .disabled(!up || status.pauseToggleInFlight)
-                ToolButton(label: "Settings", symbol: "gearshape") { go(.settings) }
+                HStack(spacing: 8) {
+                    ToolButton(
+                        label: s.isPaused ? "Resume" : "Pause",
+                        symbol: s.isPaused ? "play" : "pause"
+                    ) { status.togglePause() }
+                    .disabled(!up || status.pauseToggleInFlight)
+                    ToolButton(label: "Settings", symbol: "gearshape") { go(.settings) }
+                }
             }
         }
     }

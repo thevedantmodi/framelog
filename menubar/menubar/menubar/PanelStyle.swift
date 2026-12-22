@@ -95,7 +95,7 @@ struct ToolButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
+            HStack(spacing: 7) {
                 Group {
                     if busy {
                         ProgressView().controlSize(.small)
@@ -103,13 +103,13 @@ struct ToolButton: View {
                         Image(systemName: symbol).font(.system(size: 15, weight: .medium))
                     }
                 }
-                .frame(height: 18)
-                Text(label).font(.system(size: 12)).fixedSize()
+                .frame(width: 18, height: 18)
+                Text(label).font(.system(size: 13)).lineLimit(1).fixedSize()
             }
-            .padding(.horizontal, 5)  // longer labels get wider buttons
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, minHeight: 38)
         }
-        .buttonStyle(GlassButtonStyle(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
+        .buttonStyle(GlassButtonStyle(shape: Capsule()))
         .disabled(busy)
     }
 }
