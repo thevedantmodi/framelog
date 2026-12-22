@@ -296,7 +296,7 @@ func TestIngestNow_Paused(t *testing.T) {
 }
 
 func TestOutgestNow_SuccessResponse(t *testing.T) {
-	fo := &fakeOutgest{counts: outgest.Counts{Moved: 2, Skipped: 0, Failed: 0}}
+	fo := &fakeOutgest{counts: outgest.Counts{Moved: 2, Skipped: 3, SkippedDifferent: 1}}
 	s := startServer(t, &fakeIngest{}, fo, &fakeStatus{}, &fakeConfig{})
 
 	m := dial(t, s.SocketPath, "outgest_now")
@@ -306,6 +306,9 @@ func TestOutgestNow_SuccessResponse(t *testing.T) {
 	}
 	if m["moved"] != float64(2) {
 		t.Errorf("moved = %v, want 2", m["moved"])
+	}
+	if m["skipped"] != float64(3) || m["skipped_different"] != float64(1) {
+		t.Errorf("skipped = %v, skipped_different = %v, want 3 and 1", m["skipped"], m["skipped_different"])
 	}
 }
 

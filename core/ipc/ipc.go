@@ -347,6 +347,8 @@ type outgestOKResp struct {
 	OK              bool `json:"ok"`
 	Moved           int `json:"moved"`
 	Skipped         int `json:"skipped"`
+	// Part of Skipped: a different version is already filed under that name.
+	SkippedDifferent int `json:"skipped_different"`
 	Failed          int `json:"failed"`
 }
 
@@ -502,7 +504,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		}
 		s.writeResp(conn, outgestOKResp{
 			ProtocolVersion: 1, OK: true,
-			Moved: counts.Moved, Skipped: counts.Skipped, Failed: counts.Failed,
+			Moved: counts.Moved, Skipped: counts.Skipped,
+			SkippedDifferent: counts.SkippedDifferent, Failed: counts.Failed,
 		})
 
 	case "status":
