@@ -64,9 +64,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        // A menu bar app is rarely the active app, and macOS hides the
-        // tooltips of inactive ones unless the window asks for them.
-        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.title = "Framelog"
         panel.delegate = self
     }

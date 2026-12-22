@@ -18,4 +18,12 @@ final class PanelControllerTests: XCTestCase {
         let left = panelOrigin(icon: NSRect(x: -995, y: 500, width: 30, height: 30), screen: second, size: size)
         XCTAssertEqual(left, NSPoint(x: -992, y: 0))
     }
+
+    func testTooltipGoesUnderTheButtonUnlessThereIsNoRoom() {
+        let tip = NSSize(width: 200, height: 24)
+        let mid = tooltipOrigin(under: NSRect(x: 600, y: 400, width: 100, height: 40), screen: screen, size: tip)
+        XCTAssertEqual(mid, NSPoint(x: 550, y: 370))
+        let low = tooltipOrigin(under: NSRect(x: 0, y: 10, width: 100, height: 40), screen: screen, size: tip)
+        XCTAssertEqual(low, NSPoint(x: 4, y: 56))
+    }
 }

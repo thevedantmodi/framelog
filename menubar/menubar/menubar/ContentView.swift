@@ -220,12 +220,12 @@ struct HomePage: View {
                         label: "Import", symbol: "square.and.arrow.down", busy: status.isRunning(.ingest)
                     ) { status.run(.ingest) }
                     .disabled(!idle)
-                    .help("Imports photos you put in the inbox folder. Cards import on their own.")
+                    .tooltip("Imports photos you put in the inbox folder. Cards import on their own.")
                     ToolButton(label: "Sort exports", symbol: "folder", busy: status.isRunning(.outgest)) {
                         status.run(.outgest)
                     }
                     .disabled(!up || s.isPaused)
-                    .help("Moves finished exports in processed into folders by year and month")
+                    .tooltip("Moves finished exports in processed into folders by year and month")
                 }
                 HStack(spacing: 8) {
                     ToolButton(
@@ -233,7 +233,12 @@ struct HomePage: View {
                         symbol: s.isPaused ? "play" : "pause"
                     ) { status.togglePause() }
                     .disabled(!up || status.pauseToggleInFlight)
+                    .tooltip(
+                        s.isPaused
+                            ? "Starts automatic imports and exports again"
+                            : "Stops automatic imports and exports until you resume")
                     ToolButton(label: "Settings", symbol: "gearshape") { go(.settings) }
+                        .tooltip("Backup drive, file types, recent cards and more")
                 }
             }
         }

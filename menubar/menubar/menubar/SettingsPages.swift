@@ -37,7 +37,7 @@ struct SettingsPage: View {
                         .disabled(!status.loginItemIsEnabled)
                         Toggle("Keep panel open", isOn: $keepPanelOpen)
                             .toggleStyle(PanelSwitchStyle())
-                            .help("Stays on top until you click the menu bar icon or press Esc")
+                            .tooltip("Stays on top until you click the menu bar icon or press Esc")
                         LinkRow(label: "Git remote", value: status.hasGitRemote ? "Set" : "Not set") {
                             status.configureGitRemote()
                         }

@@ -29,7 +29,7 @@ struct CardsPage: View {
                 status.run(.verify)
             }
             .disabled(status.isRunning(.verify) || !status.panel.coreReachable)
-            .help("Reads every file on the card again and compares every copy")
+            .tooltip("Reads every file on the card again and compares every copy")
         }
     }
 
