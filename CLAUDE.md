@@ -93,8 +93,16 @@ backup or verification behaviour, add or update a scenario in
 
 ## Releasing a new version (bump → GitHub Release → Homebrew)
 
-Bumping the version **is** a public release. Full details:
+**Merging a PR to `main` can publish a release.** `auto-release.yml` reads the
+titles of the PRs merged since the last tag: `fix:`/`perf:` = patch, `feat:` =
+minor, other types = no release. It runs the Go and Swift tests, bumps
+`VERSION`, tags, and publishes. So the PR title is a release decision, and the
+app must be tried **before** merging. Add the `no-release` label to hold a PR
+back (it ships with the next release). A breaking change (`feat!:`) blocks
+automatic releases until it is released by hand. Full details:
 `docs/RELEASE_RUNBOOK.md`.
+
+Releasing by hand:
 
 ```bash
 git checkout main && git pull        # merge feature PRs first

@@ -1,0 +1,104 @@
+name: Release on merge
+
+# Every merge to main is checked for a releasable PR (scripts/next-version.sh:
+# fix/perf = patch, feat = minor). If there is one: test, bump VERSION, tag,
+# then build and publish by calling release.yml.
+#
+# release.yml is called directly because a tag pushed with GITHUB_TOKEN does
+# not trigger other workflows. For the same reason the bump commit pushed
+# here cannot start this workflow again.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # release what is waiting, e.g. after removing no-release
+
+permissions:
+  contents: read
+
+# One release at a time. GitHub may drop a queued run when a newer one
+# arrives; nothing is lost, because each run looks at every PR merged since
+# the last tag, not only its own.
+concurrency:
+  group: release-on-merge
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide the next version
+        id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(cat VERSION)
+          if ! git rev-parse -q --verify "refs/tags/v$current" >/dev/null; then
+            echo "v$current is not tagged yet (make bump in progress?) - not releasing"
+            exit 0
+          fi
+          for sha in $(git rev-list --first-parent "v$current..$GITHUB_SHA"); do
+            gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" --jq '
+              .[] | select(.merged_at != null and .base.ref == "main")
+              | [(any(.labels[]; .name == "no-release") | tostring), .title] | @tsv'
+          done > "$RUNNER_TEMP/prs"
+          cat "$RUNNER_TEMP/prs"
+          version=$(scripts/next-version.sh "$current" < "$RUNNER_TEMP/prs")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Next release: ${version:-none}" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    uses: ./.github/workflows/ci.yml
+
+  tag:
+    needs: [plan, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the version commit and tag
+    outputs:
+      tag: ${{ steps.push.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bump VERSION and tag
+        id: push
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Only ever release the exact commit that was tested. If main has
+          # moved, the newer merge's own run releases this PR as well.
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "main has moved on - leaving the release to the newer run"
+            exit 0
+          fi
+          echo "$VERSION" > VERSION
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Bump version to $VERSION" VERSION
+          git tag "v$VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    secrets:
+      TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
