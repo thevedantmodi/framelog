@@ -133,15 +133,6 @@ final class RunProgressTests: XCTestCase {
         XCTAssertEqual(pipelinePhases(r, backupConfigured: false), ["importing", "backing_up"])
     }
 
-    func testPipelineLine() {
-        let phases = ["scanning", "copying", "importing", "backing_up", "verifying"]
-        XCTAssertEqual(
-            pipelineLine(phases: phases, current: "importing"),
-            "✓ Scan · ✓ Copy · ● Import · ○ Backup · ○ Verify")
-        XCTAssertNil(pipelineLine(phases: ["verifying"], current: "verifying"))
-        XCTAssertNil(pipelineLine(phases: phases, current: "idle"))
-    }
-
     // MARK: Fractions
 
     func testPhaseFraction() {
@@ -160,20 +151,7 @@ final class RunProgressTests: XCTestCase {
         XCTAssertEqual(overallFraction(phases: ["importing"], current: "importing", phase: 0.2), 0.2)
     }
 
-    func testProgressBarText() {
-        XCTAssertEqual(progressBarText(0), "▱▱▱▱▱▱▱▱▱▱▱▱  0%")
-        XCTAssertEqual(progressBarText(0.5), "▰▰▰▰▰▰▱▱▱▱▱▱  50%")
-        XCTAssertEqual(progressBarText(1.4), "▰▰▰▰▰▰▰▰▰▰▰▰  100%")
-    }
-
     // MARK: Time
-
-    func testDurationString() {
-        XCTAssertEqual(durationString(45), "45s")
-        XCTAssertEqual(durationString(130), "2m 10s")
-        XCTAssertEqual(durationString(3900), "1h 05m")
-        XCTAssertEqual(durationString(-3), "0s")
-    }
 
     func testPhaseETA() throws {
         let start = "2027-01-15T08:00:00Z"
@@ -186,35 +164,27 @@ final class RunProgressTests: XCTestCase {
         XCTAssertNil(phaseETA(act("copying", 100, 400), now: s + 60), "no start time")
     }
 
-    func testTimingLine() {
-        XCTAssertEqual(timingLine(elapsed: 130, eta: nil), "2m 10s elapsed")
-        XCTAssertEqual(timingLine(elapsed: 130, eta: 30), "2m 10s elapsed · under a minute left")
-        XCTAssertEqual(timingLine(elapsed: 130, eta: 150), "2m 10s elapsed · about 3 min left")
+    func testETAString() {
+        XCTAssertEqual(etaString(30), "under a minute left")
+        XCTAssertEqual(etaString(150), "about 3 min left")
         XCTAssertEqual(etaString(3900), "about 1 h 5 min left")
     }
 
     // MARK: Banner
 
-    func testFinishedBanner() {
+    func testFinishedNeedsAttention() {
         let cardRun = FinishedRun(
             run: RunState(
                 startedAt: t0, firstPhase: "scanning", currentPhase: "verifying",
                 volume: "Untitled", cardIDAtStart: 3, lastBusy: act("verifying")),
             finishedAt: t0 + 252)
-        XCTAssertEqual(
-            finishedBannerLine(cardRun, lastCard: card(id: 4, safe: true)),
-            "Done in 4m 12s — Untitled is safe to format")
         XCTAssertFalse(finishedNeedsAttention(cardRun, lastCard: card(id: 4, safe: true)))
-        XCTAssertEqual(
-            finishedBannerLine(cardRun, lastCard: card(id: 4, safe: false)),
-            "Done in 4m 12s — don't format Untitled yet")
         XCTAssertTrue(finishedNeedsAttention(cardRun, lastCard: card(id: 4, safe: false)))
         // Same card report as before the run → the run didn't verify anything.
-        XCTAssertEqual(finishedBannerLine(cardRun, lastCard: card(id: 3, safe: false)), "Done in 4m 12s")
         XCTAssertFalse(finishedNeedsAttention(cardRun, lastCard: card(id: 3, safe: false)))
 
         var ingest = cardRun
         ingest.run.volume = nil
-        XCTAssertEqual(finishedBannerLine(ingest, lastCard: card(id: 9, safe: false)), "Done in 4m 12s")
+        XCTAssertFalse(finishedNeedsAttention(ingest, lastCard: card(id: 9, safe: false)))
     }
 }

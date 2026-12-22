@@ -577,7 +577,7 @@ func (r *Report) finalise(extra []string) {
 	}
 	if r.BackupState == BackupDriveMissing && mediaTotal > 0 {
 		r.Problems = append(r.Problems,
-			"Backup drive is not connected — the library is the only copy. Connect it and Verify Card again")
+			"Backup drive is not connected — the library is the only copy. Connect it and check the card again")
 	}
 	r.Problems = append(r.Problems, extra...)
 
@@ -592,7 +592,7 @@ func (r *Report) finalise(extra []string) {
 	}
 	if r.FilesReused > 0 {
 		r.Notes = append(r.Notes, fmt.Sprintf(
-			"%s unchanged since the last check of this card %s confirmed by size and fingerprint, not re-read. Use Verify Card for a full re-read",
+			"%s unchanged since the last check of this card %s confirmed by size and fingerprint, not re-read. Use Check inserted card for a full re-read",
 			plural(r.FilesReused, "file", "files"), pick(r.FilesReused, "was", "were")))
 	}
 	if mediaTotal == 0 && counts[StateUnhandled] == 0 {

@@ -3,6 +3,7 @@ import Combine
 import Darwin
 import Foundation
 import ServiceManagement
+import UniformTypeIdentifiers
 import UserNotifications
 
 // MARK: - Pure functions (all testable without live APIs)
@@ -42,7 +43,7 @@ func importDeltaMessage(oldCount: Int, newCount: Int) -> String {
 // isCoreReachable attempts a POSIX connect() to the Unix socket the Go core
 // listens on. Returns immediately — ECONNREFUSED/ENOENT come back in microseconds.
 // Pure function; no Swift concurrency needed.
-func isCoreReachable(socketPath: String) -> Bool {
+nonisolated func isCoreReachable(socketPath: String) -> Bool {
     let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return false }
     defer { Darwin.close(fd) }
@@ -61,41 +62,37 @@ func isCoreReachable(socketPath: String) -> Bool {
     }
 }
 
-// Returns the status display string for the menu (FL-403 / FL-604).
-// Four states derived from socket reachability and DB snapshot:
-// (a) socket down + db missing  → "Install Core to get started"
-// (b) socket down + db exists   → "Core restarting…"  (launchd recovering from crash)
-// (c) socket up   + db empty    → "No photos imported yet"
-// (d) socket up   + db has data → "N photos · last import: <relative time>"
-func statusDisplayString(snapshot: CatalogSnapshot?, coreReachable: Bool) -> String {
-    guard coreReachable else {
-        return snapshot == nil ? "Install Core to get started" : "Core restarting…"
-    }
-    guard let snapshot else { return "Core not running" }
-    guard snapshot.photoCount > 0 else { return "No photos imported yet" }
-    let n = snapshot.photoCount
-    let countPart = "\(n) photo\(n == 1 ? "" : "s")"
-    guard let lastStr = snapshot.lastImport,
-        let date = ISO8601DateFormatter().date(from: lastStr)
-    else { return countPart }
-    let fmt = RelativeDateTimeFormatter()
-    fmt.unitsStyle = .full
-    return "\(countPart) · last import: \(fmt.localizedString(for: date, relativeTo: Date()))"
-}
-
 // Returns a short crash reason parsed from crash.log content, or nil when
 // the log is empty/absent. An empty crash.log is the normal case (see
 // CLAUDE.md's KeepAlive + CrashLogPath section) — only non-empty content is
-// a real signal, so this is what backs the "Reason: ..." line shown next to
-// "Core restarting…".
+// a real signal, so this is what backs the line under
+// "Framelog’s core stopped".
 func crashReason(logContent: String?) -> String? {
     guard let logContent else { return nil }
-    let lines =
-        logContent
+    // launchd sends the core's ordinary log here too. Only what comes after
+    // the last ordinary line can explain why the core is down now.
+    let lines = logContent
         .split(separator: "\n", omittingEmptySubsequences: true)
         .map { $0.trimmingCharacters(in: .whitespaces) }
         .filter { !$0.isEmpty }
-    return lines.last
+    let crash = lines.suffix(while: { !isLogLine($0) })
+    // A panic says what happened first; the rest is the trace.
+    return crash.first { $0.hasPrefix("panic:") || $0.hasPrefix("fatal error:") } ?? crash.last
+}
+
+// "2026-06-22 14:03:11 [INGEST] Done: …" (PROTOCOL.md §7).
+private func isLogLine(_ line: String) -> Bool {
+    let parts = line.split(separator: " ", maxSplits: 3)
+    return parts.count >= 3 && parts[0].count == 10 && parts[1].count == 8
+        && parts[2].hasPrefix("[") && parts[2].hasSuffix("]")
+}
+
+extension Array {
+    // The longest run of elements at the end that all satisfy the predicate.
+    fileprivate func suffix(while predicate: (Element) -> Bool) -> ArraySlice<Element> {
+        guard let last = lastIndex(where: { !predicate($0) }) else { return self[...] }
+        return self[(last + 1)...]
+    }
 }
 
 // MARK: - Socket client (PROTOCOL.md §3)
@@ -106,9 +103,9 @@ func crashReason(logContent: String?) -> String? {
 // Send/receive timeouts are set on the socket so a stalled daemon can never
 // hang the caller indefinitely (the status handler stats the backup volume,
 // which can block on a dead network mount).
-func sendSocketCommand(socketPath: String, payload: String, timeout: TimeInterval = 5) -> [String:
-    Any]?
-{
+nonisolated func sendSocketCommand(
+    socketPath: String, payload: String, timeout: TimeInterval = 5, maxBytes: Int = 64 * 1024
+) -> [String: Any]? {
     let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return nil }
     defer { Darwin.close(fd) }
@@ -139,11 +136,12 @@ func sendSocketCommand(socketPath: String, payload: String, timeout: TimeInterva
     // Read until newline or EOF — the response is one JSON line, which can
     // exceed a single read.
     var data = Data()
-    var buf = [UInt8](repeating: 0, count: 1024)
-    while !data.contains(0x0A), data.count < 64 * 1024 {
+    var buf = [UInt8](repeating: 0, count: 16 * 1024)
+    while data.count < maxBytes {
         let n = Darwin.read(fd, &buf, buf.count)
         guard n > 0 else { break }
         data.append(contentsOf: buf[0..<n])
+        if buf[0..<n].contains(0x0A) { break }
     }
     guard !data.isEmpty else { return nil }
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -151,17 +149,29 @@ func sendSocketCommand(socketPath: String, payload: String, timeout: TimeInterva
 
 // Sends {"command":"status"} and returns the full response object, or nil if
 // the core is unreachable.
-func fetchStatus(socketPath: String) -> [String: Any]? {
+nonisolated func fetchStatus(socketPath: String) -> [String: Any]? {
     sendSocketCommand(socketPath: socketPath, payload: "{\"command\":\"status\"}")
+}
+
+// Every command the panel sends goes through here, so demo mode can answer
+// without touching the real core.
+nonisolated func askCore(_ payload: String, timeout: TimeInterval = 5, maxBytes: Int = 64 * 1024)
+    -> [String: Any]?
+{
+    #if DEBUG
+        if isDemoMode { return demoReply(payload) }
+    #endif
+    return sendSocketCommand(
+        socketPath: FramelogPaths.socket.path, payload: payload, timeout: timeout, maxBytes: maxBytes)
 }
 
 // Sends {"command":"pause"} or {"command":"resume"} and returns the
 // acknowledged "paused" field, or nil if the socket is unreachable / the
 // daemon predates this command (caller should not assume the toggle took
 // effect and should re-poll).
-func sendPauseResume(socketPath: String, pause: Bool) -> Bool? {
+nonisolated func sendPauseResume(pause: Bool) -> Bool? {
     let payload = "{\"command\":\"\(pause ? "pause" : "resume")\"}"
-    guard let json = sendSocketCommand(socketPath: socketPath, payload: payload),
+    guard let json = askCore(payload),
         json["ok"] as? Bool == true
     else { return nil }
     return json["paused"] as? Bool
@@ -169,31 +179,20 @@ func sendPauseResume(socketPath: String, pause: Bool) -> Bool? {
 
 // Sends set_backup_path. Fire-and-forget — failures are silent (the drive
 // picker already confirmed a valid path); the next status poll shows the result.
-func sendSetBackupPath(socketPath: String, path: String) {
+nonisolated func sendSetBackupPath(_ path: String) {
     // Escape path for JSON (backslashes and quotes are the only chars that need it
     // on macOS volume paths, but a full escape is safer).
     let escaped =
         path
         .replacingOccurrences(of: "\\", with: "\\\\")
         .replacingOccurrences(of: "\"", with: "\\\"")
-    _ = sendSocketCommand(
-        socketPath: socketPath,
-        payload: "{\"command\":\"set_backup_path\",\"path\":\"\(escaped)\"}")
+    _ = askCore("{\"command\":\"set_backup_path\",\"path\":\"\(escaped)\"}")
 }
 
 // MARK: - Degraded-capability display (PROTOCOL.md §3 capabilities)
 
-// Returns the backup line for the menu. Pure function.
-// rcloneAvailable=false wins: without rclone no backup runs regardless of
-// configuration. configured distinguishes "never set up" from "drive unplugged".
-func backupStatusLine(rcloneAvailable: Bool, configured: Bool, mounted: Bool) -> String {
-    guard rcloneAvailable else { return "Backup off — rclone not installed" }
-    guard configured else { return "Backup not set up" }
-    return mounted ? "Backup drive connected" : "Backup drive not connected"
-}
-
-// Returns menu warnings for missing optional binaries other than rclone
-// (which gets the dedicated backup line above). Pure function; unknown or
+// Returns warnings for missing optional binaries other than rclone (which
+// gets the backup row). Pure function; unknown or
 // absent keys produce no warning so older daemons stay quiet.
 func capabilityWarnings(_ caps: [String: Any]?) -> [String] {
     guard let caps else { return [] }
@@ -216,12 +215,12 @@ enum CoreInstallState {
 
     var label: String {
         switch self {
-        case .idle: return "Install Core…"
+        case .idle: return "Reinstall core"
         case .installing: return "Installing…"
-        case .success: return "Installed ✓"
+        case .success: return "Installed"
         // Stays until the next attempt: an auto-install that fails leaves no
         // daemon running, so it must not vanish before anyone sees it.
-        case .error: return "Install Failed — Retry"
+        case .error: return "Install failed, try again"
         }
     }
     var isInProgress: Bool {
@@ -236,10 +235,10 @@ enum CoreRestartState {
 
     var label: String {
         switch self {
-        case .idle: return "Restart Core"
+        case .idle: return "Restart core"
         case .restarting: return "Restarting…"
-        case .success: return "Restarted ✓"
-        case .error: return "Restart Failed"
+        case .success: return "Restarted"
+        case .error: return "Restart failed"
         }
     }
     var isInProgress: Bool {
@@ -248,49 +247,58 @@ enum CoreRestartState {
     }
 }
 
+// Poll cadence (PROTOCOL.md §5): 15 s when idle — don't change that number —
+// and 2 s while the core is working or the panel is open.
+func pollInterval(busy: Bool, panelOpen: Bool) -> TimeInterval { busy || panelOpen ? 2 : 15 }
+
+// Work the panel can start; the raw value is the socket command.
+enum CoreJob: String {
+    case ingest = "ingest_now"
+    case outgest = "outgest_now"
+    case verify = "verify_card"
+    case backup = "backup_now"
+
+    func message(_ json: [String: Any]?) -> String {
+        switch self {
+        case .ingest: return ingestNowMessage(json)
+        case .outgest: return outgestNowMessage(json)
+        case .verify: return verifyResultMessage(json)
+        case .backup: return backupNowMessage(json)
+        }
+    }
+}
+
 // MARK: - FramelogStatus
 
 @MainActor
 final class FramelogStatus: ObservableObject {
-    @Published private(set) var displayString: String = "Core not running"
+    // Everything the main screen shows (PanelState.swift).
+    @Published private(set) var panel = PanelInput()
     @Published private(set) var loginItemStatus: SMAppService.Status = .notRegistered
-    @Published private(set) var ingestState: ActionState = .idle
-    @Published private(set) var outgestState: ActionState = .idle
+    @Published private(set) var runningJobs: Set<CoreJob> = []
     @Published private(set) var coreInstallState: CoreInstallState = .idle
     @Published private(set) var coreRestartState: CoreRestartState = .idle
-    // Parsed from crash.log while the core is unreachable — see crashReason().
-    // nil whenever the core is reachable or crash.log has no content.
-    @Published private(set) var lastCrashReason: String?
-    @Published private(set) var isPaused = false
     @Published private(set) var pauseToggleInFlight = false
-    // Backup line + degraded-capability warnings from the daemon's status
-    // response (PROTOCOL.md §3). nil/empty until the first successful poll.
-    @Published private(set) var backupLine: String?
-    @Published private(set) var capabilityNotes: [String] = []
-    // Richer reporting (PROTOCOL.md §3 activity / backup / last_card).
-    // All nil until a daemon that reports them answers a status poll.
-    @Published private(set) var activityLine: String?
-    @Published private(set) var activityFile: String?
-    // Run-level progress (RunProgress.swift): bar + percent, elapsed / ETA,
-    // pipeline checklist, and the short "Done" banner after a run.
-    @Published private(set) var progressLine: String?
-    @Published private(set) var runTimingLine: String?
-    @Published private(set) var runStepsLine: String?
-    @Published private(set) var finishedLine: String?
+    // One line of feedback for the last thing the user did; clears itself.
+    @Published private(set) var note: String?
+    private var noteID = 0
     @Published private(set) var menuBarBadge: MenuBarBadge = .none
-    @Published private(set) var lastCard: CardInfo?
-    // The last few card checks (card_history), newest first, for Recent Cards.
+    // The last few card checks (card_history), newest first.
     @Published private(set) var cardHistory: [CardInfo] = []
     private var historyCardID: Int?
-    @Published private(set) var backupProblem: String?
-    @Published private(set) var backupPending = false
-    @Published private(set) var cardPreview: PreviewInfo?
+    // Receipts by report id, loaded when first needed.
+    @Published private(set) var receipts: [Int: ReceiptInfo] = [:]
+    @Published private(set) var receiptsUnavailable: Set<Int> = []
+    private var receiptsLoading: Set<Int> = []
+    // Things wrong with the setup, listed in Settings.
+    @Published private(set) var warnings: [String] = []
     // Every known file type (on or off) plus custom ones, from status.
     @Published private(set) var fileTypes: [FileTypeInfo] = []
-    // Shown under the File Types menu when a change was rejected.
-    @Published private(set) var fileTypesMessage: String?
-    @Published private(set) var verifyState: ActionState = .idle
-    @Published private(set) var backupRetryState: ActionState = .idle
+    private var isBusy = false
+    private var isPanelOpen = false
+    private var volumeChanges: Set<AnyCancellable> = []
+    private var isRefreshing = false
+    private var refreshAgain = false
 
     private var previousCount = 0
     private var previousLastImport: String?
@@ -322,20 +330,40 @@ final class FramelogStatus: ObservableObject {
         requestNotificationPermissionIfNeeded()
         refreshLoginItemStatus()
         scheduleTimer(busy: false)
+        watchVolumes()
         refresh()  // may switch to the fast cadence if the core is busy
+        #if DEBUG
+            Task { showDemoWindow(self) }
+        #endif
     }
 
-    // Poll cadence (PROTOCOL.md §5): 15 s when idle — don't change that
-    // number — and 2 s while the core reports activity, so copy / verify
-    // progress in the open menu actually moves. Notifications only fire on
-    // transitions, so the faster cadence can't spam them.
+    // Notifications only fire on transitions, so the faster cadence can't
+    // spam them.
     private func scheduleTimer(busy: Bool) {
-        let interval: TimeInterval = busy ? 2 : 15
+        isBusy = busy
+        let interval = pollInterval(busy: busy, panelOpen: isPanelOpen)
         guard interval != timerInterval else { return }
         timerInterval = interval
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    // The panel opened or closed: poll faster while someone is looking.
+    func panelOpened(_ open: Bool) {
+        isPanelOpen = open
+        scheduleTimer(busy: isBusy)
+        if open { refresh() }
+    }
+
+    // A drive or card was connected or removed: don't wait for the next poll.
+    private func watchVolumes() {
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            center.publisher(for: name)
+                .sink { [weak self] _ in self?.refresh() }
+                .store(in: &volumeChanges)
         }
     }
 
@@ -367,76 +395,90 @@ final class FramelogStatus: ObservableObject {
 
     // MARK: Refresh cycle (FL-403, FL-405)
 
+    // Reads the catalog and asks the core for its status off the main thread,
+    // so a slow answer never freezes the panel, then applies the result.
+    // One poll at a time; a request during a poll runs another after it.
     func refresh() {
-        let snapshot = CatalogReader.read(dbPath: FramelogPaths.catalogDB.path)
-        let coreReachable = isCoreReachable(socketPath: FramelogPaths.socket.path)
-        let newCount = snapshot?.photoCount ?? 0
-        let newLastImport = snapshot?.lastImport
+        guard !isRefreshing else {
+            refreshAgain = true
+            return
+        }
+        isRefreshing = true
+        let db = FramelogPaths.catalogDB.path
+        let socket = FramelogPaths.socket.path
+        let crashLog = FramelogPaths.crashLog
+        Task.detached {
+            #if DEBUG
+                let snapshot = isDemoMode ? demoSnapshot() : CatalogReader.read(dbPath: db)
+                let polled = isDemoMode ? demoStatus() : fetchStatus(socketPath: socket)
+                let reachable = isDemoMode ? polled != nil : isCoreReachable(socketPath: socket)
+            #else
+                let snapshot = CatalogReader.read(dbPath: db)
+                let polled = fetchStatus(socketPath: socket)
+                let reachable = isCoreReachable(socketPath: socket)
+            #endif
+            // Read fresh each poll while the core is down, so an old crash's
+            // reason doesn't linger once fixed.
+            let crash = reachable ? nil : try? String(contentsOf: crashLog, encoding: .utf8)
+            await MainActor.run {
+                self.apply(snapshot: snapshot, reachable: reachable, polled: polled, crashLog: crash)
+                self.isRefreshing = false
+                if self.refreshAgain {
+                    self.refreshAgain = false
+                    self.refresh()
+                }
+            }
+        }
+    }
 
+    private func apply(
+        snapshot: CatalogSnapshot?, reachable: Bool, polled: [String: Any]?, crashLog: String?
+    ) {
         // Reuse this tick for import notifications (FL-405) — no second timer.
         // Skipped on the seeding poll: the pre-existing library is not "new".
+        let newCount = snapshot?.photoCount ?? 0
         if hasSeededCounters,
-            let newLast = newLastImport,
+            let newLast = snapshot?.lastImport,
             newLast != previousLastImport,
             newCount > previousCount
         {
             fireImportNotification(oldCount: previousCount, newCount: newCount)
         }
-
         hasSeededCounters = true
         previousCount = newCount
-        previousLastImport = newLastImport
-        displayString = statusDisplayString(snapshot: snapshot, coreReachable: coreReachable)
-        // "Core restarting…" (socket down, db exists) is the only state where a
-        // crash reason is meaningful — read crash.log fresh each poll while down
-        // so a stale reason from a prior crash doesn't linger once fixed.
-        if coreReachable {
-            lastCrashReason = nil
-        } else if snapshot != nil {
-            let content = try? String(contentsOf: FramelogPaths.crashLog, encoding: .utf8)
-            lastCrashReason = crashReason(logContent: content)
-        }
+        previousLastImport = snapshot?.lastImport
+
+        panel.hasPolled = true
+        panel.coreReachable = reachable
+        panel.hasCatalog = snapshot != nil
+        panel.photoCount = newCount
+        panel.lastImport = snapshot?.lastImport
+        panel.crashReason = crashReason(logContent: crashLog)
         refreshLoginItemStatus()
 
-        // One status round-trip supplies paused state, backup state,
-        // capability flags, and the daemon version. Unreachable core → keep
-        // the previous displayed values.
-        var polled = coreReachable ? fetchStatus(socketPath: FramelogPaths.socket.path) : nil
-        #if DEBUG
-            if isDemoMode { polled = demoStatus() }
-        #endif
+        // One status round-trip supplies everything else. No answer → keep
+        // the previous values, but not a frozen progress ring, and don't
+        // claim the run finished.
         guard let status = polled else {
-            // Don't leave a frozen progress bar behind, and don't claim "Done".
             runTracker.abandon()
-            updateRunDisplay(activity: nil, backupConfigured: false, card: lastCard)
+            updateRunDisplay(activity: nil)
             scheduleTimer(busy: false)
             return
         }
 
-        if let paused = status["paused"] as? Bool {
-            isPaused = paused
-        }
-
-        // A daemon predating these fields (no "capabilities" key) shows no
-        // backup line at all rather than a wrong "Backup not set up".
-        let backupConfigured = status["backup_configured"] as? Bool ?? false
-        let backupInfo = BackupInfo(json: status["backup"] as? [String: Any])
-        if let caps = status["capabilities"] as? [String: Any] {
-            var line = backupStatusLine(
-                rcloneAvailable: caps["backup"] as? Bool ?? true,
-                configured: backupConfigured,
-                mounted: status["backup_drive_mounted"] as? Bool ?? false
-            )
-            if backupConfigured, let backupInfo { line += lastBackupSuffix(backupInfo) }
-            backupLine = line
-            capabilityNotes = capabilityWarnings(caps)
-        }
+        if let paused = status["paused"] as? Bool, !pauseToggleInFlight { panel.isPaused = paused }
+        panel.backupConfigured = status["backup_configured"] as? Bool ?? false
+        panel.backupMounted = status["backup_drive_mounted"] as? Bool ?? false
+        let caps = status["capabilities"] as? [String: Any]
+        panel.rcloneMissing = caps?["backup"] as? Bool == false
         applyReports(
             activity: ActivityInfo(json: status["activity"] as? [String: Any]),
-            backup: backupInfo,
-            backupConfigured: backupConfigured,
+            backup: BackupInfo(json: status["backup"] as? [String: Any]),
             card: CardInfo(json: status["last_card"] as? [String: Any]),
             preview: PreviewInfo(json: status["card_preview"] as? [String: Any]))
+        warnings =
+            [panel.backup.flatMap { backupProblemLine($0, configured: panel.backupConfigured) }]
+            .compactMap { $0 } + capabilityWarnings(caps)
         if status["file_types"] != nil {
             fileTypes = FileTypeInfo.list(json: status["file_types"])
         }
@@ -452,36 +494,26 @@ final class FramelogStatus: ObservableObject {
 
     // MARK: Run progress
 
-    private func updateRunDisplay(activity: ActivityInfo?, backupConfigured: Bool, card: CardInfo?) {
-        let now = Date()
+    private func updateRunDisplay(activity: ActivityInfo?) {
         // While winding down between phases, keep the last busy snapshot on
         // screen instead of flickering to idle for one poll.
         let shown: ActivityInfo? =
             (activity?.isBusy ?? false) ? activity : runTracker.run?.lastBusy
-        activityLine = shown.flatMap(activityDisplayLine)
-        activityFile = shown?.currentFile
-
+        panel.activity = shown
         if let a = shown, let run = runTracker.run {
-            let phases = pipelinePhases(run, backupConfigured: backupConfigured)
-            let step = phaseFraction(a)
-            progressLine = step.map { progressBarText($0) }
-            runTimingLine = timingLine(
-                elapsed: now.timeIntervalSince(run.startedAt), eta: phaseETA(a, now: now))
-            runStepsLine = pipelineLine(phases: phases, current: a.phase)
-            finishedLine = nil
-            menuBarBadge = .progress(
-                overallFraction(phases: phases, current: a.phase, phase: step))
+            panel.phases = pipelinePhases(run, backupConfigured: panel.backupConfigured)
+            panel.overall = overallFraction(
+                phases: panel.phases, current: a.phase, phase: phaseFraction(a))
+            menuBarBadge = .progress(panel.overall)
             return
         }
-
-        progressLine = nil
-        runTimingLine = nil
-        runStepsLine = nil
-        if let f = runTracker.banner(now: now) {
-            finishedLine = finishedBannerLine(f, lastCard: card)
-            menuBarBadge = finishedNeedsAttention(f, lastCard: card) ? .attention : .done
+        panel.phases = []
+        panel.overall = nil
+        if panel.isPaused {
+            menuBarBadge = .paused
+        } else if let f = runTracker.banner(now: Date()) {
+            menuBarBadge = finishedNeedsAttention(f, lastCard: panel.lastCard) ? .attention : .done
         } else {
-            finishedLine = nil
             menuBarBadge = .none
         }
     }
@@ -489,18 +521,19 @@ final class FramelogStatus: ObservableObject {
     // MARK: Card + backup reporting
 
     private func applyReports(
-        activity: ActivityInfo?, backup: BackupInfo?, backupConfigured: Bool, card: CardInfo?,
-        preview: PreviewInfo?
+        activity: ActivityInfo?, backup: BackupInfo?, card: CardInfo?, preview: PreviewInfo?
     ) {
+        panel.backup = backup
+        panel.lastCard = card
+        panel.preview = preview
         runTracker.observe(activity, cardID: card?.id, now: Date())
-        updateRunDisplay(activity: activity, backupConfigured: backupConfigured, card: card)
+        updateRunDisplay(activity: activity)
         scheduleTimer(busy: (activity?.isBusy ?? false) || runTracker.isWindingDown)
-
-        backupProblem = backup.flatMap { backupProblemLine($0, configured: backupConfigured) }
-        backupPending = backupConfigured && (backup?.pending ?? false)
-        lastCard = card
+        if let id = card?.id {
+            panel.receipt = receipts[id]
+            loadReceipt(id)
+        }
         refreshCardHistory(latestID: card?.id)
-        cardPreview = preview.flatMap { shouldShowPreview($0, lastCard: card) ? $0 : nil }
         let previewKey = preview.map { "\($0.volumeName)|\($0.checkedAt)" }
 
         // Notify on transitions only, never for what was already on disk.
@@ -529,7 +562,7 @@ final class FramelogStatus: ObservableObject {
 
     func toggleFileType(_ ext: String) {
         guard let types = importTypesAfterToggling(fileTypes, ext: ext) else {
-            fileTypesMessage = "At least one file type must stay on"
+            say("At least one file type must stay on")
             return
         }
         sendImportTypes(types)
@@ -545,9 +578,10 @@ final class FramelogStatus: ObservableObject {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
         field.placeholderString = "Extension"
         alert.accessoryView = field
+        NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         guard let types = importTypesAdding(fileTypes, typed: field.stringValue) else {
-            fileTypesMessage = "Use letters and numbers only, like INSV"
+            say("Use letters and numbers only, like INSV")
             return
         }
         sendImportTypes(types)
@@ -558,9 +592,9 @@ final class FramelogStatus: ObservableObject {
     private func sendImportTypes(_ types: [String]?) {
         let payload = importTypesPayload(types)
         Task.detached {
-            let json = sendSocketCommand(socketPath: FramelogPaths.socket.path, payload: payload)
+            let json = askCore(payload)
             await MainActor.run {
-                self.fileTypesMessage = setImportTypesMessage(json)
+                self.say(setImportTypesMessage(json))
                 if json?["ok"] as? Bool == true {
                     self.fileTypes = FileTypeInfo.list(json: json?["file_types"])
                 }
@@ -568,55 +602,110 @@ final class FramelogStatus: ObservableObject {
         }
     }
 
-    // Re-checks the mounted card end to end (verify_card). Runs for as long
-    // as re-reading the card takes, so no 5 s socket timeout here.
-    func verifyCard() {
-        guard !verifyState.isRunning else { return }
-        verifyState = .running
-        Task.detached {
-            let json = sendSocketCommand(
-                socketPath: FramelogPaths.socket.path,
-                payload: "{\"command\":\"verify_card\"}", timeout: 4 * 3600)
-            await MainActor.run {
-                self.verifyState = .finished(verifyResultMessage(json))
-                self.refresh()
-                self.clearActionStateLater {
-                    // Only clear a stale result, never a re-run in progress.
-                    if case .finished = $0.verifyState { $0.verifyState = .idle }
-                }
-            }
-        }
-    }
+    // MARK: Actions on the core (FL-404)
 
-    // Runs the library backup now (backup_now) — the "Retry Backup" action.
-    func retryBackup() {
-        guard !backupRetryState.isRunning else { return }
-        backupRetryState = .running
-        Task.detached {
-            let json = sendSocketCommand(
-                socketPath: FramelogPaths.socket.path,
-                payload: "{\"command\":\"backup_now\"}", timeout: 4 * 3600)
-            await MainActor.run {
-                self.backupRetryState = .finished(backupNowMessage(json))
-                self.refresh()
-                self.clearActionStateLater {
-                    if case .finished = $0.backupRetryState { $0.backupRetryState = .idle }
-                }
-            }
-        }
-    }
+    func isRunning(_ job: CoreJob) -> Bool { runningJobs.contains(job) }
 
-    // Results stay visible long enough to read when the menu is reopened.
-    private func clearActionStateLater(_ reset: @escaping (FramelogStatus) -> Void) {
+    // Import from inbox/, file exports, verify the mounted card, or back up.
+    // The core replies when the work ends, which can take as long as reading
+    // a whole card, so no 5 s socket timeout here.
+    func run(_ job: CoreJob, then: (@MainActor (FramelogStatus) -> Void)? = nil) {
+        guard !isRunning(job) else { return }
+        runningJobs.insert(job)
+        say(nil)
+        // Pick up the live progress soon, not at the next 15 s poll.
         Task {
-            try? await Task.sleep(for: .seconds(60))
-            reset(self)
+            try? await Task.sleep(for: .seconds(0.5))
+            refresh()
+        }
+        let payload = "{\"command\":\"\(job.rawValue)\"}"
+        Task.detached {
+            let json = askCore(payload, timeout: 4 * 3600)
+            await MainActor.run {
+                self.runningJobs.remove(job)
+                self.say(job.message(json))
+                self.refresh()
+                if json?["ok"] as? Bool == true { then?(self) }
+            }
         }
     }
 
-    func openLastCardReport() {
-        guard let path = lastCard?.reportPath else { return }
-        openReport(path)
+    // Backs up, then checks the card again if it's still in the reader: a
+    // finished backup alone doesn't turn "don't format" into "safe".
+    func retryBackup() {
+        let recheck = panel.lastCardIsMounted && panel.lastCard?.safeToFormat == false
+        run(.backup) { status in
+            if recheck, status.panel.backupMounted { status.run(.verify) }
+        }
+    }
+
+    // Shows one line of feedback in the panel for a while; nil clears it.
+    private func say(_ message: String?) {
+        note = message
+        noteID += 1
+        let id = noteID
+        guard message != nil else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(30))
+            if id == noteID { note = nil }
+        }
+    }
+
+    func perform(_ action: HeroAction) {
+        switch action {
+        case .installCore: installCore()
+        case .restartCore: restartCore()
+        case .resume: togglePause()
+        case .retryBackup: retryBackup()
+        case .checkCard: run(.verify)
+        case .openReceipt: break  // navigation, handled by the panel
+        }
+    }
+
+    // MARK: Receipts
+
+    // Loads a report's file list once; the panel shows it as the receipt.
+    func loadReceipt(_ id: Int) {
+        guard receipts[id] == nil, !receiptsUnavailable.contains(id),
+            receiptsLoading.insert(id).inserted
+        else { return }
+        Task.detached {
+            // About 200 bytes per file; 64 MB is far beyond any real card.
+            let json = askCore(
+                "{\"command\":\"card_report\",\"id\":\(id)}", timeout: 15, maxBytes: 64 << 20)
+            let receipt = ReceiptInfo(json: json)
+            await MainActor.run {
+                self.receiptsLoading.remove(id)
+                if let receipt {
+                    self.receipts[id] = receipt
+                    if self.panel.lastCard?.id == id { self.panel.receipt = receipt }
+                } else if json != nil {
+                    // Answered, but no list: an older core, or the report is gone.
+                    self.receiptsUnavailable.insert(id)
+                }
+            }
+        }
+    }
+
+    // Copies the plain-text receipt wherever the user picks.
+    func saveReceiptCopy(_ card: CardInfo) {
+        guard let path = card.reportPath, FileManager.default.fileExists(atPath: path) else {
+            say("The receipt file is gone")
+            return
+        }
+        let source = URL(fileURLWithPath: path)
+        let save = NSSavePanel()
+        save.nameFieldStringValue = source.lastPathComponent
+        save.allowedContentTypes = [.plainText]
+        NSApp.activate()
+        guard save.runModal() == .OK, let target = save.url, target != source else { return }
+        do {
+            // The save panel already asked before replacing a file.
+            try Data(contentsOf: source).write(to: target, options: .atomic)
+            say("Receipt saved")
+        } catch {
+            say("Couldn’t save the receipt: \(error.localizedDescription)")
+        }
     }
 
     func openReport(_ path: String) {
@@ -627,16 +716,8 @@ final class FramelogStatus: ObservableObject {
     // the first poll), not on every status poll.
     private func refreshCardHistory(latestID: Int?) {
         guard let latestID, latestID != historyCardID else { return }
-        #if DEBUG
-            if isDemoMode {
-                cardHistory = lastCard.map { [$0] } ?? []
-                historyCardID = latestID
-                return
-            }
-        #endif
-        let socket = FramelogPaths.socket.path
         Task.detached {
-            let json = sendSocketCommand(socketPath: socket, payload: "{\"command\":\"card_history\"}")
+            let json = askCore("{\"command\":\"card_history\"}")
             let cards = CardInfo.history(json: json)
             await MainActor.run {
                 guard json != nil else { return }  // unreachable: retry next poll
@@ -652,9 +733,19 @@ final class FramelogStatus: ObservableObject {
         NSWorkspace.shared.open(FramelogPaths.reportsDir)
     }
 
+    func openBackupFolder() {
+        let path = panel.backup?.path ?? ""
+        guard let folder = backupFolder(path: path, exists: { FileManager.default.fileExists(atPath: $0) })
+        else { return say("Can’t find the backup folder") }
+        NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true))
+    }
+
     // MARK: Notifications (FL-405)
 
     private func requestNotificationPermissionIfNeeded() {
+        #if DEBUG
+            if isDemoMode { return }
+        #endif
         let key = "notificationPermissionRequested"
         guard !UserDefaults.standard.bool(forKey: key) else { return }
         UserDefaults.standard.set(true, forKey: key)
@@ -682,61 +773,24 @@ final class FramelogStatus: ObservableObject {
         Task { try? await UNUserNotificationCenter.current().add(req) }
     }
 
-    // MARK: Manual controls (FL-404)
-
-    // Runs the import pipeline now (ingest_now). The core replies when the run
-    // ends, including the backup that follows, so no 5 s socket timeout here.
-    func runIngest() {
-        guard !ingestState.isRunning else { return }
-        ingestState = .running
-        Task.detached {
-            let json = sendSocketCommand(
-                socketPath: FramelogPaths.socket.path,
-                payload: "{\"command\":\"ingest_now\"}", timeout: 4 * 3600)
-            await MainActor.run {
-                self.ingestState = .finished(ingestNowMessage(json))
-                self.refresh()
-                self.clearActionStateLater {
-                    if case .finished = $0.ingestState { $0.ingestState = .idle }
-                }
-            }
-        }
-    }
-
-    // Files finished exports from processed/ now (outgest_now).
-    func runOutgest() {
-        guard !outgestState.isRunning else { return }
-        outgestState = .running
-        Task.detached {
-            let json = sendSocketCommand(
-                socketPath: FramelogPaths.socket.path,
-                payload: "{\"command\":\"outgest_now\"}", timeout: 4 * 3600)
-            await MainActor.run {
-                self.outgestState = .finished(outgestNowMessage(json))
-                self.refresh()
-                self.clearActionStateLater {
-                    if case .finished = $0.outgestState { $0.outgestState = .idle }
-                }
-            }
-        }
-    }
-
     // MARK: Pause / resume
 
     // Toggles the daemon's global pause state. Optimistic UI: flips isPaused
-    // immediately so the menu label updates without waiting on the socket
+    // immediately so the panel updates without waiting on the socket
     // round-trip, then reconciles with the daemon's actual acknowledged state
     // (or the next 15s status poll, if this request fails silently).
     func togglePause() {
         guard !pauseToggleInFlight else { return }
-        let target = !isPaused
+        let target = !panel.isPaused
         pauseToggleInFlight = true
-        isPaused = target
+        panel.isPaused = target
         Task.detached {
-            let acked = sendPauseResume(socketPath: FramelogPaths.socket.path, pause: target)
+            let acked = sendPauseResume(pause: target)
             await MainActor.run {
-                if let acked { self.isPaused = acked }
+                self.panel.isPaused = acked ?? !target
+                if acked == nil { self.say("Core didn’t respond") }
                 self.pauseToggleInFlight = false
+                self.refresh()
             }
         }
     }
@@ -749,6 +803,7 @@ final class FramelogStatus: ObservableObject {
         guard !coreInstallState.isInProgress else { return }
         guard let binary = FramelogPaths.framelogdBinary else {
             coreInstallState = .error("framelogd not found")
+            say("Install failed: framelogd isn’t in the app")
             return
         }
         coreInstallState = .installing
@@ -767,11 +822,14 @@ final class FramelogStatus: ObservableObject {
                 let ok = proc.terminationStatus == 0
                 await MainActor.run {
                     self.coreInstallState = ok ? .success : .error("exit \(proc.terminationStatus)")
+                    self.say(ok ? nil : "Install failed (exit \(proc.terminationStatus))")
                     if ok { self.resetInstallState() }
+                    self.refresh()
                 }
             } catch {
                 await MainActor.run {
                     self.coreInstallState = .error(error.localizedDescription)
+                    self.say("Install failed: \(error.localizedDescription)")
                 }
             }
         }
@@ -820,6 +878,7 @@ final class FramelogStatus: ObservableObject {
                         self.coreRestartState = .error(
                             (errText?.isEmpty == false ? errText : nil)
                                 ?? "exit \(proc.terminationStatus)")
+                        self.say("Couldn’t restart it. Try Settings, then Reinstall core")
                     }
                     self.resetRestartState()
                 }
@@ -836,6 +895,7 @@ final class FramelogStatus: ObservableObject {
         Task {
             try? await Task.sleep(for: .seconds(3))
             coreRestartState = .idle
+            refresh()
         }
     }
 
@@ -848,9 +908,11 @@ final class FramelogStatus: ObservableObject {
         panel.allowsMultipleSelection = false
         panel.prompt = "Set as Backup Drive"
         panel.message = "Choose the folder where Framelog should copy your originals."
+        NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task.detached {
-            sendSetBackupPath(socketPath: FramelogPaths.socket.path, path: url.path)
+            sendSetBackupPath(url.path)
+            await MainActor.run { self.refresh() }
         }
     }
 
@@ -864,9 +926,11 @@ final class FramelogStatus: ObservableObject {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         field.stringValue = UserDefaults.standard.string(forKey: Self.gitRemoteURLKey) ?? ""
         alert.accessoryView = field
+        NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let url = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         UserDefaults.standard.set(url, forKey: Self.gitRemoteURLKey)
+        objectWillChange.send()
         guard !url.isEmpty else { return }
         installCore()
     }
@@ -891,11 +955,14 @@ final class FramelogStatus: ObservableObject {
     }
 
     // MARK: View bindings
+    var hasGitRemote: Bool {
+        !(UserDefaults.standard.string(forKey: Self.gitRemoteURLKey) ?? "").isEmpty
+    }
     var versionString: String {
         if let version = bundledVersion {
-            return "Version \(version)"
+            return "Framelog \(version)"
         }
-        return "Version unknown"
+        return "Framelog"
     }
 
     var loginItemLabel: String { loginItemLabelString(status: loginItemStatus) }

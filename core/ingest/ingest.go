@@ -518,8 +518,16 @@ func (p *Pipeline) RunIngest() (Counts, error) {
 	// bytes are safe in originals/ as soon as the import loop finishes,
 	// regardless of AC power or push outcome.
 	if backupPath := p.getBackupPath(); backupPath != "" {
-		if counts.Imported > 0 || p.backupPending(backupPath) {
-			p.runBackup(backupPath)
+		pending := p.backupPending(backupPath)
+		if counts.Imported > 0 || pending {
+			// With nothing left over from before, this run copies exactly
+			// what was just imported, so progress has a total. After a
+			// missed backup only rclone finds out how much is left.
+			expected := counts.Imported
+			if pending {
+				expected = 0
+			}
+			p.runBackup(backupPath, expected)
 		}
 	}
 
@@ -571,7 +579,7 @@ func (p *Pipeline) RunBackup() (db.BackupRun, error) {
 	if err := db.InitDB(p.DB); err != nil {
 		return db.BackupRun{}, fmt.Errorf("backup: InitDB: %w", err)
 	}
-	return p.runBackup(backupPath), nil
+	return p.runBackup(backupPath, 0), nil
 }
 
 // BackupPending reports, for the status command, whether the library may
@@ -609,8 +617,9 @@ const maxLoggedBackupFailures = 10
 
 // runBackup performs one backup attempt, logs it, and records it in
 // backup_runs so the status command and menu bar can report the outcome.
+// expected is how many files it should copy, for live progress; 0 = unknown.
 // Caller holds the running flag.
-func (p *Pipeline) runBackup(backupPath string) db.BackupRun {
+func (p *Pipeline) runBackup(backupPath string, expected int) db.BackupRun {
 	run := db.BackupRun{
 		StartedAt:   time.Now().UTC().Format(time.RFC3339),
 		Destination: backupPath,
@@ -632,7 +641,7 @@ func (p *Pipeline) runBackup(backupPath string) db.BackupRun {
 	}
 
 	p.Logger.Log(logging.PrefixBackup, fmt.Sprintf("syncing originals to %s", backupPath))
-	p.Activity.Start(activity.PhaseBackingUp, "", 0)
+	p.Activity.Start(activity.PhaseBackingUp, "", expected)
 	defer p.Activity.Idle()
 	logSyncProgress := func(filename string, n int) {
 		p.Activity.Step(n, filename)

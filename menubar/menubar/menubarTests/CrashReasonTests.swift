@@ -21,7 +21,7 @@ final class CrashReasonTests: XCTestCase {
             "panic: runtime error: index out of range")
     }
 
-    func testCrashReason_multiLineReturnsLastNonEmptyLine() {
+    func testCrashReason_prefersPanicOverTrace() {
         let content = """
             panic: runtime error: index out of range [3] with length 3
 
@@ -31,7 +31,15 @@ final class CrashReasonTests: XCTestCase {
             """
         XCTAssertEqual(
             crashReason(logContent: content),
-            "/Users/x/core/cmd/framelogd/main.go:42 +0x1a4")
+            "panic: runtime error: index out of range [3] with length 3")
+    }
+
+    func testCrashReason_ordinaryLogOutputIsNotACrash() {
+        let log = "2026-12-20 21:38:42 [CORE] card report: /x.txt"
+        XCTAssertNil(crashReason(logContent: log))
+        XCTAssertEqual(crashReason(logContent: log + "\npanic: boom\ntrace"), "panic: boom")
+        XCTAssertNil(
+            crashReason(logContent: "panic: old crash\ntrace\n" + log), "the core has run since")
     }
 
     func testCrashReason_trailingBlankLinesIgnored() {

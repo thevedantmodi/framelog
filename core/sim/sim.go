@@ -504,9 +504,12 @@ func (r *simReports) LastCard() (*db.CardReport, error) { return db.LastCardRepo
 func (r *simReports) RecentCards(n int) ([]db.CardReport, error) {
 	return db.RecentCardReports(r.s.conn, n)
 }
+func (r *simReports) CardReport(id int64) (*db.CardReport, []db.CardReportFile, error) {
+	return db.CardReportByID(r.s.conn, id)
+}
 func (r *simReports) CardPreview() *cardverify.Preview { return r.s.watcher.CurrentPreview() }
 func (r *simReports) Backup() (ipc.BackupSummary, error) {
-	sum := ipc.BackupSummary{Pending: r.s.pipeline.BackupPending()}
+	sum := ipc.BackupSummary{Path: r.s.getBackupPath(), Pending: r.s.pipeline.BackupPending()}
 	last, err := db.LastBackupRun(r.s.conn)
 	if err != nil || last == nil {
 		return sum, err

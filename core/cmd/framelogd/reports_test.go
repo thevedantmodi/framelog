@@ -32,12 +32,15 @@ func TestReportProvider(t *testing.T) {
 	p := &ingest.Pipeline{DB: conn, Logger: logger}
 	p.SetBackupPath(backupDir)
 	tr := &activity.Tracker{}
-	rp := &reportProvider{tracker: tr, ingestPipeline: p, dbConn: conn}
+	rp := &reportProvider{tracker: tr, backupPath: func() string { return backupDir }, ingestPipeline: p, dbConn: conn}
 
 	// Fresh install, empty library: nothing pending, no history.
 	sum, err := rp.Backup()
 	if err != nil || sum.Pending || sum.LastOutcome != "" {
 		t.Fatalf("fresh Backup() = %+v, %v", sum, err)
+	}
+	if sum.Path != backupDir {
+		t.Errorf("Path = %q, want %q", sum.Path, backupDir)
 	}
 	if c, err := rp.LastCard(); err != nil || c != nil {
 		t.Fatalf("fresh LastCard() = %v, %v", c, err)

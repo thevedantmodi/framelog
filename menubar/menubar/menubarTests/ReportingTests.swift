@@ -29,6 +29,8 @@ final class ReportingTests: XCTestCase {
         XCTAssertFalse(c.safeToFormat)
         XCTAssertEqual(c.bytesTotal, 64_000_000_000)
         XCTAssertEqual(c.problems.count, 1)
+        XCTAssertEqual(c.filesReused, 0, "older daemon")
+        XCTAssertEqual(CardInfo(json: ["id": 3, "files_reused": 7])?.filesReused, 7)
         XCTAssertNil(c.reportPath, "empty report_path should be nil")
     }
 
@@ -48,61 +50,7 @@ final class ReportingTests: XCTestCase {
         XCTAssertNil(ActivityInfo(json: nil))
     }
 
-    // MARK: Activity
-
-    func testActivityLine() {
-        func line(_ phase: String, _ done: Int, _ total: Int, _ vol: String? = "Untitled") -> String? {
-            activityDisplayLine(
-                ActivityInfo(phase: phase, volume: vol, done: done, total: total, currentFile: nil))
-        }
-        XCTAssertNil(line("idle", 0, 0))
-        XCTAssertEqual(line("copying", 12, 340), "Copying from Untitled… 12 of 340")
-        XCTAssertEqual(line("importing", 3, 10, nil), "Importing… 3 of 10")
-        XCTAssertEqual(line("backing_up", 5, 0, nil), "Backing up… 5 files copied")
-        XCTAssertEqual(line("backing_up", 0, 0, nil), "Backing up…")
-        XCTAssertEqual(line("verifying", 1, 2), "Verifying Untitled… 1 of 2")
-    }
-
     // MARK: Card report
-
-    func testVerdictLine() {
-        XCTAssertEqual(cardVerdictLine(card()), "✓ Untitled: safe to format")
-        XCTAssertEqual(cardVerdictLine(card(safe: false)), "✗ Untitled: don't format yet")
-    }
-
-    func testDetailLines_includeWhatWasCopiedAndProblems() {
-        let lines = cardDetailLines(card(safe: false, backup: "incomplete", problems: ["2 files are not on the backup drive yet"], verified: 410))
-        XCTAssertTrue(lines.contains("Camera: ILCE-7CM2"))
-        XCTAssertTrue(lines.contains("400 newly imported · 12 already in library"))
-        XCTAssertTrue(lines.contains("410 of 412 verified byte-for-byte"))
-        XCTAssertTrue(lines.contains("Some files are missing from the backup drive"))
-        XCTAssertTrue(lines.contains("⚠ 2 files are not on the backup drive yet"))
-        XCTAssertTrue(lines[0].hasPrefix("412 files"))
-        XCTAssertTrue(lines[0].contains("ARW 206 · JPG 206"))
-    }
-
-    func testHowVerifiedLines_honestAboutReuse() {
-        XCTAssertEqual(cardHowVerifiedLines(card()), ["412 of 412 verified byte-for-byte"])
-        var c = card()
-        c.filesReused = 380
-        XCTAssertEqual(
-            cardHowVerifiedLines(c),
-            ["412 of 412 verified", "32 checked byte-for-byte · 380 unchanged since the last check"])
-        XCTAssertEqual(CardInfo(json: ["id": 3, "files_reused": 7])?.filesReused, 7)
-        XCTAssertEqual(CardInfo(json: ["id": 3])?.filesReused, 0, "older daemon")
-    }
-
-    func testProofAndHistoryLines() {
-        XCTAssertEqual(cardProofLine(card()), "412 files verified in library + on backup")
-        XCTAssertEqual(cardProofLine(card(backup: "not_configured")), "412 files verified in library")
-        XCTAssertNil(cardProofLine(card(safe: false)))
-        var c = card(safe: false)
-        c.finishedAt = "2026-11-05T10:00:00Z"
-        let now = ISO8601DateFormatter().date(from: "2026-11-07T10:00:00Z")!
-        let line = cardHistoryLine(c, now: now)
-        XCTAssertTrue(line.hasPrefix("✗ Untitled · "), line)
-        XCTAssertTrue(line.hasSuffix(" · 412 files"), line)
-    }
 
     func testCardHistoryParsing() {
         let json: [String: Any] = [
@@ -133,7 +81,7 @@ final class ReportingTests: XCTestCase {
         noReceipt.bytesTotal = 23_400_000_000
         XCTAssertEqual(
             cardNotification(noReceipt).body,
-            "412 files (\(byteString(23_400_000_000))) — every one found intact in your library, checked byte-for-byte.")
+            "412 files, \(byteString(23_400_000_000)) — every one found intact in your library, checked byte-for-byte.")
 
         var reused = card()
         reused.filesReused = 380
@@ -159,14 +107,14 @@ final class ReportingTests: XCTestCase {
         XCTAssertNil(backupProblemLine(backup("failed", pending: true), configured: false))
         XCTAssertEqual(
             backupProblemLine(backup("failed", pending: true, error: "Backup drive is full"), configured: true),
-            "⚠ Backup failed: Backup drive is full")
+            "Backup failed: Backup drive is full")
         XCTAssertEqual(
             backupProblemLine(backup("drive_missing", pending: true), configured: true),
-            "⚠ Backup waiting — drive wasn't connected")
+            "Backup waiting — drive wasn't connected")
         XCTAssertNil(backupProblemLine(backup("ok", pending: false), configured: true))
         XCTAssertEqual(
             backupProblemLine(backup("ok", pending: true), configured: true),
-            "⚠ Backup pending — not all photos are on the drive yet")
+            "Backup pending — not all photos are on the drive yet")
     }
 
     func testBackupKeptOriginalsLine() {
@@ -174,11 +122,11 @@ final class ReportingTests: XCTestCase {
         b.filesKept = 159
         XCTAssertEqual(
             backupProblemLine(b, configured: true),
-            "⚠ 159 library files were changed by another app — the backup kept the originals")
+            "159 library files were changed by another app — the backup kept the originals")
         b.filesKept = 1
         XCTAssertEqual(
             backupProblemLine(b, configured: true),
-            "⚠ 1 library file was changed by another app — the backup kept the original")
+            "1 library file was changed by another app — the backup kept the original")
         XCTAssertNil(backupFailureNotification(b), "kept originals is not a failure")
         XCTAssertEqual(BackupInfo(json: ["last_outcome": "ok", "files_kept": 3])?.filesKept, 3)
         XCTAssertEqual(BackupInfo(json: ["last_outcome": "ok"])?.filesKept, 0, "older daemon")
@@ -200,7 +148,7 @@ final class ReportingTests: XCTestCase {
         XCTAssertEqual(
             verifyResultMessage([
                 "ok": true, "card": ["id": 1, "volume_name": "Untitled", "safe_to_format": true],
-            ]), "✓ Untitled: safe to format")
+            ]), "Untitled is safe to format")
     }
 
     func testBackupNowMessage() {
@@ -242,6 +190,16 @@ final class ReportingTests: XCTestCase {
         XCTAssertEqual(
             outgestNowMessage(["ok": true, "moved": 2, "skipped": 0, "failed": 0]), "Filed 2 files")
         XCTAssertEqual(
+            outgestNowMessage(["ok": true, "moved": 0, "skipped": 3, "skipped_different": 3, "failed": 0]),
+            "3 exports not filed: a different version is already there. See log")
+        XCTAssertEqual(
+            outgestNowMessage(["ok": true, "moved": 1, "skipped": 3, "skipped_different": 1, "failed": 1]),
+            "Filed 1 file · 1 failed · 2 already filed · 1 export not filed: a different version is already there. See log"
+        )
+        XCTAssertEqual(
+            outgestNowMessage(["ok": true, "moved": 0, "skipped": 3, "failed": 0]),
+            "3 skipped, name already filed", "older core")
+        XCTAssertEqual(
             outgestNowMessage(["ok": false, "error": "outgest_already_running"]),
             "Already filing exports")
         XCTAssertEqual(
@@ -270,12 +228,6 @@ final class ReportingTests: XCTestCase {
         XCTAssertNil(PreviewInfo(json: nil))
     }
 
-    func testPreviewLine() {
-        XCTAssertEqual(previewLine(preview(new: 2, inLibrary: 3)), "Untitled: 2 new · 3 already imported")
-        XCTAssertEqual(previewLine(preview(new: 0, inLibrary: 3)), "Untitled: all 3 files already imported")
-        XCTAssertEqual(previewLine(preview(new: 0, inLibrary: 0)), "Untitled: no photos or videos")
-    }
-
     func testPreviewNotification() {
         let n = previewNotification(preview(new: 2, inLibrary: 3))
         XCTAssertEqual(n.title, "Untitled inserted")
@@ -292,13 +244,6 @@ final class ReportingTests: XCTestCase {
         XCTAssertTrue(shouldShowPreview(preview(new: 1, inLibrary: 0), lastCard: nil))
     }
 
-    func testScanningActivityLine() {
-        XCTAssertEqual(
-            activityDisplayLine(
-                ActivityInfo(phase: "scanning", volume: "Untitled", done: 0, total: 0, currentFile: nil)),
-            "Checking Untitled for new files…")
-    }
-
     // MARK: File types
 
     private let types = [
@@ -313,10 +258,7 @@ final class ReportingTests: XCTestCase {
             ["label": "no ext"],
         ])
         XCTAssertEqual(list.count, 1)
-        XCTAssertEqual(fileTypeMenuLabel(list[0]), ".ARW — Sony RAW")
-        XCTAssertEqual(
-            fileTypeMenuLabel(FileTypeInfo(ext: ".insv", label: "Custom", enabled: true, custom: true)),
-            ".INSV — added by you")
+        XCTAssertEqual(list[0].label, "Sony RAW")
     }
 
     func testToggle() {

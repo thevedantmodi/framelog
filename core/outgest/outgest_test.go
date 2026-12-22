@@ -225,7 +225,7 @@ func TestOrganizeFile_AlreadyOrganized(t *testing.T) {
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, destDir, "20260622_140311_bbbbbbbb.jpg", "already here")
+	writeFile(t, destDir, "20260622_140311_bbbbbbbb.jpg", "content")
 
 	result, err := p.OrganizeFile(src)
 	if err != nil {
@@ -252,6 +252,39 @@ func TestOrganizeFile_AlreadyOrganized(t *testing.T) {
 
 // TestRunOutgest_LogSummaryFormat reads the log file after a RunOutgest and
 // asserts the summary line matches the PROTOCOL.md §5 format.
+func TestRunOutgest_DifferentVersionAlreadyFiled(t *testing.T) {
+	p, processed := newPipeline(t, testDate)
+	destDir := filepath.Join(processed, "2026", "06")
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []struct{ name, waiting, filed string }{
+		{"same.jpg", "one", "one"},
+		{"resized.jpg", "newer export", "older"},
+		{"same-size.jpg", "aaaa", "bbbb"},
+	} {
+		writeFile(t, processed, f.name, f.waiting)
+		writeFile(t, destDir, f.name, f.filed)
+	}
+
+	counts, err := p.RunOutgest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Counts{Skipped: 3, SkippedDifferent: 2}); counts != want {
+		t.Errorf("counts = %+v, want %+v", counts, want)
+	}
+	// Neither version may be touched.
+	for path, want := range map[string]string{
+		filepath.Join(processed, "resized.jpg"): "newer export",
+		filepath.Join(destDir, "resized.jpg"):   "older",
+	} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", path, got, err, want)
+		}
+	}
+}
+
 func TestRunOutgest_LogSummaryFormat(t *testing.T) {
 	binDir := t.TempDir()
 	processed := t.TempDir()

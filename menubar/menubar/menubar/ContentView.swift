@@ -1,243 +1,276 @@
 import SwiftUI
 
+// The panel under the menu bar icon: the dial first, with cards, receipts and
+// settings one level in.
+
+enum PanelPage: Equatable {
+    case home, settings, fileTypes
+    indirect case cards(back: PanelPage)
+    indirect case receipt(CardInfo, back: PanelPage)
+
+    // How deep the page is, so moving in slides left and back slides right.
+    var depth: Int {
+        switch self {
+        case .home: return 0
+        case .settings: return 1
+        case .cards(let back), .receipt(_, let back): return back.depth + 1
+        case .fileTypes: return 2
+        }
+    }
+}
+
+// Tall enough for the main screen with a message above the buttons, so
+// nothing moves or shrinks when one appears.
+let panelSize = CGSize(width: 320, height: 610)
+
 struct ContentView: View {
     @EnvironmentObject var status: FramelogStatus
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State var page: PanelPage = .home
+    @State private var goingIn = true
 
     var body: some View {
-        // FL-403: status line — see statusDisplayString for the state table.
-        Text(status.displayString)
-            .foregroundStyle(.secondary)
-
-        // Only populated during "Core restarting…" when crash.log has
-        // content — see crashReason(). Most restarts (launchd RunAtLoad,
-        // machine reboot) leave this nil, which is normal, not a bug.
-        if let reason = status.lastCrashReason {
-            Text("Reason: \(reason)")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+        ZStack {
+            switch page {
+            case .home:
+                HomePage(go: go).transition(slide)
+            case .cards(let back):
+                CardsPage(page: page, go: go) { go(back) }.transition(slide)
+            case .receipt(let card, let back):
+                ReceiptPage(card: card) { go(back) }.transition(slide)
+            case .settings:
+                SettingsPage(go: go).transition(slide)
+            case .fileTypes:
+                FileTypesPage { go(.settings) }.transition(slide)
+            }
         }
+        .padding(EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 20))
+        .frame(width: panelSize.width, height: panelSize.height)
+        .clipped()
+        .contentShape(Rectangle())
+        .gesture(WindowDragGesture())  // drag it anywhere by an empty spot
+    }
 
-        // Short "Done" banner for a minute after a run finishes.
-        if let finished = status.finishedLine {
-            Text(finished)
+    private func go(_ next: PanelPage) {
+        goingIn = next.depth > page.depth
+        withAnimation(reduceMotion ? .linear(duration: 0.12) : .spring(duration: 0.35, bounce: 0.1)) {
+            page = next
         }
+    }
 
-        // Live progress while copying / importing / backing up / verifying:
-        // step + count, bar, current file, elapsed / ETA, pipeline checklist.
-        if let line = status.activityLine {
-            Text(line)
-            if let bar = status.progressLine {
-                Text(bar)
+    private var slide: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(
+            insertion: .move(edge: goingIn ? .trailing : .leading).combined(with: .opacity),
+            removal: .opacity)
+    }
+}
+
+// MARK: - Main screen
+
+struct HomePage: View {
+    @EnvironmentObject var status: FramelogStatus
+    var go: (PanelPage) -> Void
+
+    var body: some View {
+        // Re-evaluated once a minute so "yesterday" and verdict ages move on.
+        TimelineView(.everyMinute) { time in
+            content(makeHero(status.panel, now: max(time.date, Date())))
+        }
+    }
+
+    private func content(_ hero: Hero) -> some View {
+        VStack(spacing: 14) {
+            DialView(kind: hero.kind, progress: status.panel.overall)
+                .padding(.top, 10)
+            VStack(spacing: 4) {
+                Text(hero.title)
+                    .font(.system(size: 21, weight: .semibold))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text(hero.subtitle)
+                    .font(.system(size: 13.5))
                     .monospacedDigit()
+                    .foregroundStyle(Color.panelMuted)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            if let file = status.activityFile {
-                Text(file)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+
+            if hero.kind == .working {
+                progressDetails
+            } else {
+                let rows = makeRows(status.panel, hero: hero)
+                if !rows.isEmpty { RowBox { ForEach(rows) { row($0) } } }
             }
-            if let timing = status.runTimingLine {
-                Text(timing)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            if let steps = status.runStepsLine {
-                Text(steps)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+
+            footer(hero)
+                .frame(maxHeight: .infinity, alignment: .bottom)
         }
+    }
 
-        Divider()
-
-        // While a card is in: what's new on it, seconds after insertion.
-        if let preview = status.cardPreview {
-            Text(previewLine(preview))
-            ForEach(previewDetailLines(preview), id: \.self) { line in
-                Text(line)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-
-        // Last card verification: the "can I format it?" answer up front,
-        // details (what was copied, where it's verified, what's wrong) in
-        // a submenu so the main menu stays short.
-        if let card = status.lastCard {
-            Menu(cardVerdictLine(card)) {
-                ForEach(cardDetailLines(card), id: \.self) { line in
-                    Text(line)
-                }
-                Divider()
-                if card.reportPath != nil {
-                    Button("Open Card Report") { status.openLastCardReport() }
-                }
-                Button("Open Reports Folder") { status.openReportsFolder() }
-            }
-            if let proof = cardProofLine(card) {
-                Text(proof)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            if card.reportPath != nil {
-                Button("Open Receipt") { status.openLastCardReport() }
-            }
-            // Every recent card's verdict, each opening its own receipt.
-            if status.cardHistory.count > 1 {
-                Menu("Recent Cards") {
-                    ForEach(status.cardHistory, id: \.id) { past in
-                        if let path = past.reportPath {
-                            Button(cardHistoryLine(past)) { status.openReport(path) }
-                        } else {
-                            Text(cardHistoryLine(past))
-                        }
+    @ViewBuilder private var progressDetails: some View {
+        let current = status.panel.activity
+        let steps = makeSteps(phases: status.panel.phases, current: current?.phase ?? "")
+        if !steps.isEmpty {
+            HStack(spacing: 0) {
+                ForEach(steps) { step in
+                    VStack(spacing: 8) {
+                        Circle()
+                            .fill(stepColor(step.state))
+                            .frame(width: 12, height: 12)
+                            .background {
+                                if step.state == .current {
+                                    Circle().fill(Color.panelBlue.opacity(0.25)).padding(-5)
+                                }
+                            }
+                        Text(step.label)
+                            .font(.system(size: 12.5, weight: step.state == .current ? .semibold : .regular))
+                            .foregroundStyle(step.state == .current ? Color.primary : .panelMuted)
                     }
-                    Divider()
-                    Button("Open Reports Folder") { status.openReportsFolder() }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(step.label)
+                    .accessibilityValue(
+                        step.state == .done ? "done" : step.state == .current ? "in progress" : "waiting")
                 }
             }
-        } else {
-            Text("No card checked yet")
-                .foregroundStyle(.secondary)
+            .padding(.vertical, 14)
+            .background(Color.panelBox, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        switch status.verifyState {
-        case .idle:
-            Button("Verify Card Now") { status.verifyCard() }
-        case .running:
-            Button("Verifying card…") {}
-                .disabled(true)
-        case .finished(let message):
-            Text(message)
-                .foregroundStyle(.secondary)
-            Button("Verify Card Again") { status.verifyCard() }
+        if let file = current?.currentFile {
+            Text(file)
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(Color.panelMuted)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
+    }
 
-        Divider()
+    private func stepColor(_ state: PanelStep.State) -> Color {
+        switch state {
+        case .done: return .primary.opacity(0.9)
+        case .current: return .panelBlue
+        case .next: return .primary.opacity(0.25)
+        }
+    }
 
-        // Backup state + degraded-capability warnings from the daemon's
-        // status response — surfaced here so a missing rclone or unplugged
-        // backup drive is visible without tailing framelog.log.
-        if let backupLine = status.backupLine {
-            Text(backupLine)
-                .foregroundStyle(.secondary)
-        }
-        if let problem = status.backupProblem {
-            Text(problem)
-        }
-        switch status.backupRetryState {
-        case .idle:
-            if status.backupPending {
-                Button("Retry Backup") { status.retryBackup() }
+    private func row(_ r: PanelRow) -> some View {
+        Button {
+            switch r.target {
+            case .cards: go(.cards(back: .home))
+            case .lastReceipt: openLastReceipt()
+            case .settings: go(.settings)
+            case .backupFolder: status.openBackupFolder()
+            case .chooseDrive: status.chooseAndSetBackupDrive()
+            case .none: break
             }
-        case .running:
-            Button("Backing up…") {}
-                .disabled(true)
-        case .finished(let message):
-            Text(message)
-                .foregroundStyle(.secondary)
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: symbol(r.icon))
+                    .font(.system(size: 14))
+                    .frame(width: 20)
+                    .foregroundStyle(r.tone == .normal ? Color.panelMuted : r.tone.color)
+                    .accessibilityHidden(true)
+                Text(r.label).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(r.value).foregroundStyle(r.tone.color).monospacedDigit().lineLimit(1)
+            }
+            .font(.system(size: 14))
+            .frame(minHeight: 42)
+            .contentShape(Rectangle())
         }
-        ForEach(status.capabilityNotes, id: \.self) { note in
-            Text("⚠ \(note)")
-                .foregroundStyle(.secondary)
-        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(r.target != .none)
+    }
 
-        // Which camera file types are imported. A type switched off here is
-        // skipped and doesn't block "safe to format"; an unknown type does.
-        if !status.fileTypes.isEmpty {
-            Menu("File Types") {
-                ForEach(status.fileTypes, id: \.ext) { type in
-                    Toggle(
-                        isOn: Binding(
-                            get: { type.enabled },
-                            set: { _ in status.toggleFileType(type.ext) }
-                        )
-                    ) {
-                        Text(fileTypeMenuLabel(type))
+    private func symbol(_ icon: RowIcon) -> String {
+        switch icon {
+        case .card: return "sdcard"
+        case .mac: return "laptopcomputer"
+        case .drive: return "externaldrive"
+        }
+    }
+
+    private func openLastReceipt() {
+        guard let card = status.panel.lastCard else { return }
+        go(.receipt(card, back: .home))
+    }
+
+    // MARK: Buttons
+
+    private func footer(_ hero: Hero) -> some View {
+        let s = status.panel
+        let up = s.hasPolled && s.coreReachable
+        let idle = up && !s.isPaused && s.activity == nil
+        return VStack(spacing: 10) {
+            if let note = status.note {
+                Text(note)
+                    .font(.system(size: 12.5))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let action = hero.action { mainButton(action) }
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    ToolButton(
+                        label: "Import", symbol: "square.and.arrow.down", busy: status.isRunning(.ingest)
+                    ) { status.run(.ingest) }
+                    .disabled(!idle)
+                    .tooltip("Imports photos you put in the inbox folder. Cards import on their own.")
+                    ToolButton(label: "Sort exports", symbol: "folder", busy: status.isRunning(.outgest)) {
+                        status.run(.outgest)
                     }
+                    .disabled(!up || s.isPaused)
+                    .tooltip("Moves finished exports in processed into folders by year and month")
                 }
-                Divider()
-                Button("Add File Type…") { status.addFileType() }
-                Button("Reset to Defaults") { status.resetFileTypes() }
-                if let message = status.fileTypesMessage {
-                    Text(message)
+                HStack(spacing: 8) {
+                    ToolButton(
+                        label: s.isPaused ? "Resume" : "Pause",
+                        symbol: s.isPaused ? "play" : "pause"
+                    ) { status.togglePause() }
+                    .disabled(!up || status.pauseToggleInFlight)
+                    .tooltip(
+                        s.isPaused
+                            ? "Starts automatic imports and exports again"
+                            : "Stops automatic imports and exports until you resume")
+                    ToolButton(label: "Settings", symbol: "gearshape") { go(.settings) }
+                        .tooltip("Backup drive, file types, recent cards and more")
                 }
             }
         }
+    }
 
-        Divider()
-
-        // FL-402: Login item toggle. .requiresApproval shows "(check System Settings)" suffix.
-        Toggle(
-            isOn: Binding(
-                get: { status.loginItemIsOn },
-                set: { _ in status.toggleLoginItem() }
-            )
-        ) {
-            Text(status.loginItemLabel)
+    private func mainButton(_ action: HeroAction) -> some View {
+        let busy: Bool
+        var label = action.label
+        switch action {
+        case .installCore:
+            busy = status.coreInstallState.isInProgress
+            if busy { label = "Installing…" }
+        case .restartCore:
+            busy = status.coreRestartState.isInProgress
+            if busy { label = "Restarting…" }
+        case .retryBackup:
+            busy = status.isRunning(.backup) || status.isRunning(.verify)
+            if busy { label = "Backing up…" }
+        case .checkCard:
+            busy = status.isRunning(.verify)
+            if busy { label = "Checking…" }
+        case .resume, .openReceipt: busy = false
         }
-        .disabled(!status.loginItemIsEnabled)
-
-        Divider()
-
-        // Pause/resume: a single global toggle covering ingest + outgest,
-        // automatic (SD card / export watcher) and manual alike.
-        Button(status.isPaused ? "Resume Framelog" : "Pause Framelog") {
-            status.togglePause()
+        let colors: (Color, Color)
+        switch action {
+        case .openReceipt where status.panel.lastCard?.safeToFormat == true: colors = (.panelGood, .onGood)
+        case .resume, .installCore: colors = (.panelBlue, .onBlue)
+        default: colors = (.tintWarn, .onWarn)
         }
-        .disabled(status.pauseToggleInFlight)
-
-        if status.isPaused {
-            Text("Paused — ingest and outgest are stopped")
-                .foregroundStyle(.secondary)
+        return WideButton(label: label, tint: colors.0, textColor: colors.1) {
+            if action == .openReceipt { openLastReceipt() } else { status.perform(action) }
         }
-
-        Divider()
-
-        // FL-404: Manual runs. The core's reply is shown under each button.
-        Button(status.ingestState.isRunning ? "Running Ingest…" : "Run Ingest Now") {
-            status.runIngest()
-        }
-        .disabled(status.ingestState.isRunning || status.isPaused)
-        if case .finished(let message) = status.ingestState {
-            Text(message)
-                .foregroundStyle(.secondary)
-        }
-
-        Button(status.outgestState.isRunning ? "Running Outgest…" : "Run Outgest Now") {
-            status.runOutgest()
-        }
-        .disabled(status.outgestState.isRunning || status.isPaused)
-        if case .finished(let message) = status.outgestState {
-            Text(message)
-                .foregroundStyle(.secondary)
-        }
-
-        Divider()
-
-        // FL-603: Install the Go daemon as a launchd agent.
-        Button(status.coreInstallState.label) { status.installCore() }
-            .disabled(status.coreInstallState.isInProgress)
-        // launchctl kickstart -k — cheaper than reinstalling when the daemon
-        // just needs a kick (hung, or picking up an on-disk config change).
-        Button(status.coreRestartState.label) { status.restartCore() }
-            .disabled(status.coreRestartState.isInProgress)
-        Button("Set Git Remote…") { status.configureGitRemote() }
-
-        Divider()
-
-        // FL-406
-        Button("Open Log File") { status.openLogFile() }
-        Button("Set Backup Drive…") { status.chooseAndSetBackupDrive() }
-        Button("Run Setup") { status.runSetup() }
-
-        Divider()
-
-        // Display the app version string
-        Text(status.versionString)
-            .font(.footnote)
-            .foregroundStyle(.tertiary)
-
-        Button("Quit Framelog") {
-            NSApplication.shared.terminate(nil)
-        }
+        .disabled(busy)
     }
 }

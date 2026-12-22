@@ -664,7 +664,7 @@ func (w *Watcher) runIngestWaiting() {
 // check runs cardverify against the card and returns the unsaved report.
 // Caller holds cardMu.
 //
-// full re-reads every file (the manual Verify Card); otherwise files the last
+// full re-reads every file (the manual check); otherwise files the last
 // check of this card already verified are confirmed by size and quick
 // fingerprint instead of being re-read (PROTOCOL.md §10).
 func (w *Watcher) check(name, volPath, uuid string, sessionStart time.Time, extra []string, copied map[string]bool, full bool) (*cardverify.Report, error) {
@@ -725,7 +725,7 @@ func (w *Watcher) save(rep *cardverify.Report) (db.CardReport, error) {
 }
 
 // VerifyMounted re-checks the currently mounted camera card without copying
-// or importing anything — the "Verify Card" menu action. Use it after
+// or importing anything — the "Check inserted card" action. Use it after
 // plugging the backup drive back in, or right before formatting, to get a
 // fresh verdict. Read-only on the card, so it runs even while paused.
 func (w *Watcher) VerifyMounted() (db.CardReport, error) {

@@ -43,6 +43,7 @@ struct BackupInfo: Equatable {
     // Library files changed by another app after they were backed up; the
     // backup kept the earlier (camera) version. Not a failure.
     var filesKept: Int = 0
+    var path: String = ""  // configured backup root
 }
 
 extension BackupInfo {
@@ -55,12 +56,13 @@ extension BackupInfo {
             lastRunAt: json["last_run_at"] as? String ?? "",
             lastSuccessAt: json["last_success_at"] as? String ?? "",
             filesFailed: json["files_failed"] as? Int ?? 0,
-            filesKept: json["files_kept"] as? Int ?? 0)
+            filesKept: json["files_kept"] as? Int ?? 0,
+            path: json["path"] as? String ?? "")
     }
 }
 
 // One end-to-end card verification (the "can I format this card?" answer).
-struct CardInfo: Equatable {
+nonisolated struct CardInfo: Equatable {
     var id: Int
     var volumeName: String
     var finishedAt: String
@@ -79,9 +81,15 @@ struct CardInfo: Equatable {
     var backupState: String  // verified | not_configured | drive_missing | incomplete
     var problems: [String]
     var reportPath: String?
+    var startedAt: String = ""
+    // exiftool layout, "2026:12:18 19:24:55"
+    var captureFirst: String = ""
+    var captureLast: String = ""
+    // Known types switched off in File types: not imported, don't block.
+    var filesIgnored: Int = 0
 }
 
-extension CardInfo {
+nonisolated extension CardInfo {
     init?(json: [String: Any]?) {
         guard let json, let id = json["id"] as? Int else { return nil }
         self.init(
@@ -101,6 +109,10 @@ extension CardInfo {
             problems: json["problems"] as? [String] ?? [],
             reportPath: nonEmpty(json["report_path"] as? String))
         filesReused = json["files_reused"] as? Int ?? 0
+        startedAt = json["started_at"] as? String ?? ""
+        captureFirst = json["capture_first"] as? String ?? ""
+        captureLast = json["capture_last"] as? String ?? ""
+        filesIgnored = json["files_ignored"] as? Int ?? 0
     }
 
     // Parses a card_history response's "cards" array, newest first.
@@ -140,7 +152,7 @@ extension PreviewInfo {
     }
 }
 
-// One row of the File Types menu.
+// One row of the File types page.
 struct FileTypeInfo: Equatable {
     var ext: String  // ".arw"
     var label: String
@@ -163,16 +175,7 @@ extension FileTypeInfo {
     }
 }
 
-// State of a long-running menu action (Verify Card / Retry Backup).
-enum ActionState: Equatable {
-    case idle
-    case running
-    case finished(String)
-
-    var isRunning: Bool { self == .running }
-}
-
-private func nonEmpty(_ s: String?) -> String? {
+private nonisolated func nonEmpty(_ s: String?) -> String? {
     guard let s, !s.isEmpty else { return nil }
     return s
 }
@@ -180,7 +183,7 @@ private func nonEmpty(_ s: String?) -> String? {
 // MARK: - Formatting helpers
 
 func plural(_ n: Int, _ one: String, _ many: String) -> String {
-    "\(n) \(n == 1 ? one : many)"
+    "\(n.formatted()) \(n == 1 ? one : many)"
 }
 
 // "3 hours ago" for an RFC 3339 timestamp; nil if unparseable/empty.
@@ -188,6 +191,7 @@ func relativeTime(iso: String, now: Date = Date()) -> String? {
     guard let date = ISO8601DateFormatter().date(from: iso) else { return nil }
     let fmt = RelativeDateTimeFormatter()
     fmt.unitsStyle = .full
+    fmt.dateTimeStyle = .named  // "yesterday", not "1 day ago"
     return fmt.localizedString(for: date, relativeTo: now)
 }
 
@@ -195,105 +199,19 @@ func byteString(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
 }
 
-// MARK: - Activity
-
-// One line describing what the core is doing, or nil when idle.
-func activityDisplayLine(_ a: ActivityInfo) -> String? {
-    guard a.isBusy else { return nil }
-    let progress: String
-    if a.total > 0 {
-        progress = " \(a.done) of \(a.total)"
-    } else if a.done > 0 {
-        progress = " \(a.done) so far"
-    } else {
-        progress = ""
-    }
-    let from = a.volume.map { " \($0)" } ?? ""
-    switch a.phase {
-    case "copying": return "Copying from\(from)…\(progress)"
-    case "importing": return "Importing…\(progress)"
-    case "backing_up":
-        return a.done > 0 ? "Backing up… \(plural(a.done, "file", "files")) copied" : "Backing up…"
-    case "verifying": return "Verifying\(from)…\(progress)"
-    case "scanning": return "Checking\(from) for new files…"
-    default: return "Working…\(progress)"
-    }
-}
-
 // MARK: - Card report
 
-// Headline for the last card: the answer to "can I format it?".
+// The answer to "can I format it?", after a manual check.
 func cardVerdictLine(_ c: CardInfo) -> String {
     c.safeToFormat
-        ? "✓ \(c.volumeName): safe to format"
-        : "✗ \(c.volumeName): don't format yet"
+        ? "\(c.volumeName) is safe to format"
+        : "Don't format \(c.volumeName) yet"
 }
 
-// Where the card's files are verified to exist.
-func cardBackupLine(_ c: CardInfo) -> String {
-    switch c.backupState {
-    case "verified": return "Verified in library and on backup drive"
-    case "not_configured": return "Verified in library only — no backup drive set up"
-    case "drive_missing": return "Backup drive wasn't connected during the check"
-    case "incomplete": return "Some files are missing from the backup drive"
-    default: return "Library check complete"
-    }
-}
-
-// Detail lines for the card submenu: what was copied, where it is, what's wrong.
-func cardDetailLines(_ c: CardInfo, now: Date = Date()) -> [String] {
-    var lines: [String] = []
-    var summary = plural(c.filesTotal, "file", "files")
-    if c.bytesTotal > 0 { summary += " (\(byteString(c.bytesTotal)))" }
-    if !c.fileTypes.isEmpty { summary += " · \(c.fileTypes)" }
-    lines.append(summary)
-    if !c.cameraModels.isEmpty { lines.append("Camera: \(c.cameraModels)") }
-    if c.filesNew > 0 || c.filesExisting > 0 {
-        lines.append("\(c.filesNew) newly imported · \(c.filesExisting) already in library")
-    }
-    lines.append(contentsOf: cardHowVerifiedLines(c))
-    lines.append(cardBackupLine(c))
-    lines += c.problems.map { "⚠ \($0)" }
-    if let when = relativeTime(iso: c.finishedAt, now: now) {
-        lines.append("Checked \(when)")
-    }
-    return lines
-}
-
-// How the files were verified, honest about the incremental check: files
-// unchanged since the card's last check were confirmed by size and
-// fingerprint, not re-read.
-func cardHowVerifiedLines(_ c: CardInfo) -> [String] {
-    guard c.filesReused > 0 else {
-        return ["\(c.filesVerified) of \(c.filesTotal) verified byte-for-byte"]
-    }
-    let reread = max(c.filesVerified - c.filesReused, 0)
-    return [
-        "\(c.filesVerified) of \(c.filesTotal) verified",
-        "\(reread) checked byte-for-byte · \(c.filesReused) unchanged since the last check",
-    ]
-}
-
-// "412 files (23.4 GB)", or just the count when the size is unknown.
+// "412 files, 23.4 GB", or just the count when the size is unknown.
 func cardSizeText(_ c: CardInfo) -> String {
     let files = plural(c.filesTotal, "file", "files")
-    return c.bytesTotal > 0 ? "\(files) (\(byteString(c.bytesTotal)))" : files
-}
-
-// The proof, one line under the verdict: what was checked and where.
-// nil when the card isn't safe (the verdict's problems say why instead).
-func cardProofLine(_ c: CardInfo) -> String? {
-    guard c.safeToFormat, c.filesTotal > 0 else { return nil }
-    let where_ = c.backupState == "verified" ? "in library + on backup" : "in library"
-    return "\(cardSizeText(c)) verified \(where_)"
-}
-
-// One line in Recent Cards: "✓ Untitled · 2 days ago · 412 files (23.4 GB)".
-func cardHistoryLine(_ c: CardInfo, now: Date = Date()) -> String {
-    var parts = ["\(c.safeToFormat ? "✓" : "✗") \(c.volumeName)"]
-    if let when = relativeTime(iso: c.finishedAt, now: now) { parts.append(when) }
-    parts.append(cardSizeText(c))
-    return parts.joined(separator: " · ")
+    return c.bytesTotal > 0 ? "\(files), \(byteString(c.bytesTotal))" : files
 }
 
 // Notification for a newly finished card report. Clicking it opens the
@@ -326,21 +244,15 @@ func backupProblemLine(_ b: BackupInfo, configured: Bool) -> String? {
     switch b.lastOutcome {
     case "failed":
         let detail = b.lastError.isEmpty ? "see log" : b.lastError
-        return "⚠ Backup failed: \(detail)"
+        return "Backup failed: \(detail)"
     case "drive_missing" where b.pending:
-        return "⚠ Backup waiting — drive wasn't connected"
+        return "Backup waiting — drive wasn't connected"
     case "ok" where b.filesKept > 0:
-        return "⚠ \(plural(b.filesKept, "library file was", "library files were")) changed by another app"
+        return "\(plural(b.filesKept, "library file was", "library files were")) changed by another app"
             + " — the backup kept the \(b.filesKept == 1 ? "original" : "originals")"
     default:
-        return b.pending ? "⚠ Backup pending — not all photos are on the drive yet" : nil
+        return b.pending ? "Backup pending — not all photos are on the drive yet" : nil
     }
-}
-
-// "· last backup 2 hours ago", appended to the existing backup line.
-func lastBackupSuffix(_ b: BackupInfo, now: Date = Date()) -> String {
-    guard let when = relativeTime(iso: b.lastSuccessAt, now: now) else { return "" }
-    return " · last backup \(when)"
 }
 
 // Notification for a backup attempt that just failed, or nil.
@@ -412,8 +324,7 @@ func ingestNowMessage(_ json: [String: Any]?) -> String {
 func outgestNowMessage(_ json: [String: Any]?) -> String {
     guard let json else { return "Core didn't respond" }
     if json["ok"] as? Bool == true {
-        return runCountsMessage(
-            json, doneKey: "moved", verb: "Filed", nothing: "No exports to file")
+        return exportCountsMessage(json)
     }
     switch json["error"] as? String {
     case "outgest_already_running": return "Already filing exports"
@@ -421,6 +332,29 @@ func outgestNowMessage(_ json: [String: Any]?) -> String {
     case "internal_error", nil: return "Outgest failed — see log"
     case let code?: return "Outgest failed (\(code))"
     }
+}
+
+// Exports are skipped only when a file with that name is already filed. A
+// different version needs the user, so say so instead of "skipped".
+private func exportCountsMessage(_ json: [String: Any]) -> String {
+    let moved = json["moved"] as? Int ?? 0
+    let skipped = json["skipped"] as? Int ?? 0
+    let failed = json["failed"] as? Int ?? 0
+    var parts: [String] = []
+    if moved > 0 { parts.append("Filed \(plural(moved, "file", "files"))") }
+    if failed > 0 { parts.append("\(failed) failed") }
+    if let different = json["skipped_different"] as? Int {
+        if skipped > different { parts.append("\(skipped - different) already filed") }
+        if different > 0 {
+            parts.append(
+                "\(plural(different, "export", "exports")) not filed: a different version is already there. See log"
+            )
+        }
+    } else if skipped > 0 {
+        parts.append("\(skipped) skipped, name already filed")  // older core
+    }
+    if failed > 0 && json["skipped_different"] as? Int ?? 0 == 0 { parts.append("see log") }
+    return parts.isEmpty ? "No exports to file" : parts.joined(separator: " · ")
 }
 
 // "Imported 3 files · 1 skipped · 2 failed — see log"; zero parts are left out.
@@ -438,33 +372,6 @@ private func runCountsMessage(
 }
 
 // MARK: - Card preview
-
-// "Untitled: 312 new (8.1 GB) · 1,040 already imported"
-func previewLine(_ p: PreviewInfo) -> String {
-    if p.filesTotal == 0 {
-        return "\(p.volumeName): no photos or videos"
-    }
-    if p.filesNew == 0 {
-        return "\(p.volumeName): all \(plural(p.filesTotal, "file", "files")) already imported"
-    }
-    var line = "\(p.volumeName): \(p.filesNew) new"
-    if p.bytesNew > 0 { line += " (\(byteString(p.bytesNew)))" }
-    if p.filesInLibrary > 0 { line += " · \(p.filesInLibrary) already imported" }
-    return line
-}
-
-// Extra lines under the preview: what's new, and anything skipped.
-func previewDetailLines(_ p: PreviewInfo) -> [String] {
-    var lines: [String] = []
-    if p.filesNew > 0, !p.newFileTypes.isEmpty { lines.append("New: \(p.newFileTypes)") }
-    if p.filesIgnored > 0 {
-        lines.append("\(plural(p.filesIgnored, "file", "files")) skipped (switched off in File Types)")
-    }
-    if p.filesUnhandled > 0 {
-        lines.append("⚠ \(plural(p.filesUnhandled, "file", "files")) of a type Framelog doesn't know")
-    }
-    return lines
-}
 
 func previewNotification(_ p: PreviewInfo) -> (title: String, body: String) {
     if p.filesTotal == 0 {
@@ -494,12 +401,6 @@ func shouldShowPreview(_ p: PreviewInfo, lastCard: CardInfo?) -> Bool {
 }
 
 // MARK: - File types
-
-// ".ARW — Sony RAW"
-func fileTypeMenuLabel(_ t: FileTypeInfo) -> String {
-    let ext = t.ext.uppercased()
-    return t.custom ? "\(ext) — added by you" : "\(ext) — \(t.label)"
-}
 
 // The enabled list after toggling ext, or nil when that would switch off
 // the last type (the core rejects an empty list).

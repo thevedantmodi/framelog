@@ -1,8 +1,8 @@
 import Foundation
 
 // Run-level progress for the menu bar: which pipeline steps a run has been
-// through, overall fraction, elapsed time / ETA, and the short "Done" banner
-// after it finishes.
+// through, overall fraction, time left, and the short "done" mark in the menu
+// bar after it finishes.
 //
 // The core only reports the *current* phase (PROTOCOL.md §3 "activity") and
 // goes briefly idle between phases (each phase defers its own Idle), so the
@@ -102,17 +102,6 @@ private func parseISO(_ s: String) -> Date? { ISO8601DateFormatter().date(from: 
 
 let pipelineOrder = ["scanning", "copying", "importing", "backing_up", "verifying"]
 
-func pipelineStepName(_ phase: String) -> String {
-    switch phase {
-    case "scanning": return "Scan"
-    case "copying": return "Copy"
-    case "importing": return "Import"
-    case "backing_up": return "Backup"
-    case "verifying": return "Verify"
-    default: return phase
-    }
-}
-
 // The steps this run is expected to go through, from the first phase seen.
 // Verify only follows a card run; Backup only runs with a backup configured.
 func pipelinePhases(_ run: RunState, backupConfigured: Bool) -> [String] {
@@ -127,15 +116,6 @@ func pipelinePhases(_ run: RunState, backupConfigured: Bool) -> [String] {
     }
 }
 
-// "✓ Scan · ✓ Copy · ● Import · ○ Backup · ○ Verify"; nil for one-step runs.
-func pipelineLine(phases: [String], current: String) -> String? {
-    guard phases.count > 1, let idx = phases.firstIndex(of: current) else { return nil }
-    return phases.enumerated().map { i, p in
-        let mark = i < idx ? "✓" : (i == idx ? "●" : "○")
-        return "\(mark) \(pipelineStepName(p))"
-    }.joined(separator: " · ")
-}
-
 // MARK: - Fractions
 
 // Fraction of the current phase, or nil when its total is unknown.
@@ -144,30 +124,14 @@ func phaseFraction(_ a: ActivityInfo) -> Double? {
     return min(1, max(0, Double(a.done) / Double(a.total)))
 }
 
-// Whole-run fraction: each step weighs the same, so the menu bar bar only
+// Whole-run fraction: each step weighs the same, so the ring only
 // ever moves forward. nil = indeterminate (one step, unknown total).
 func overallFraction(phases: [String], current: String, phase: Double?) -> Double? {
     guard phases.count > 1, let idx = phases.firstIndex(of: current) else { return phase }
     return (Double(idx) + (phase ?? 0)) / Double(phases.count)
 }
 
-// "▰▰▰▰▱▱▱▱▱▱▱▱  33%"
-func progressBarText(_ fraction: Double, segments: Int = 12) -> String {
-    let f = min(1, max(0, fraction))
-    let filled = Int((f * Double(segments)).rounded())
-    let bar = String(repeating: "▰", count: filled) + String(repeating: "▱", count: segments - filled)
-    return "\(bar)  \(Int((f * 100).rounded()))%"
-}
-
 // MARK: - Time
-
-// "45s", "2m 10s", "1h 05m".
-func durationString(_ seconds: TimeInterval) -> String {
-    let s = max(0, Int(seconds.rounded()))
-    if s < 60 { return "\(s)s" }
-    if s < 3600 { return "\(s / 60)m \(String(format: "%02d", s % 60))s" }
-    return "\(s / 3600)h \(String(format: "%02d", (s % 3600) / 60))m"
-}
 
 // Seconds left in the current phase at its average rate so far; nil until
 // there's enough to go on (a known total, some files done, 5 s of history).
@@ -187,27 +151,12 @@ func etaString(_ seconds: TimeInterval) -> String {
     return "about \(mins / 60) h \(mins % 60) min left"
 }
 
-// "2m 10s elapsed · about 3 min left"
-func timingLine(elapsed: TimeInterval, eta: TimeInterval?) -> String {
-    var s = "\(durationString(elapsed)) elapsed"
-    if let eta { s += " · \(etaString(eta))" }
-    return s
-}
-
 // MARK: - Finished banner
 
 // The card verified by this run, if it produced one.
 private func cardFromRun(_ f: FinishedRun, lastCard: CardInfo?) -> CardInfo? {
     guard f.run.isCardRun, let c = lastCard, c.id != f.run.cardIDAtStart else { return nil }
     return c
-}
-
-func finishedBannerLine(_ f: FinishedRun, lastCard: CardInfo?) -> String {
-    let done = "Done in \(durationString(f.elapsed))"
-    guard let c = cardFromRun(f, lastCard: lastCard) else { return done }
-    return c.safeToFormat
-        ? "\(done) — \(c.volumeName) is safe to format"
-        : "\(done) — don't format \(c.volumeName) yet"
 }
 
 func finishedNeedsAttention(_ f: FinishedRun, lastCard: CardInfo?) -> Bool {

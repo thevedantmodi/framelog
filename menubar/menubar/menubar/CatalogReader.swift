@@ -1,12 +1,12 @@
 import Foundation
 import SQLite3
 
-struct CatalogSnapshot {
+nonisolated struct CatalogSnapshot {
     let photoCount: Int
     let lastImport: String?
 }
 
-enum CatalogReader {
+nonisolated enum CatalogReader {
     // Opens catalog.db read-only (PROTOCOL.md §1 — frontend never writes this file).
     // Returns nil if the file doesn't exist or can't be opened — callers use nil to
     // distinguish "core not running" from "core running but zero photos".

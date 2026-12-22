@@ -92,7 +92,7 @@ func describeReport(c *check, r db.CardReport) {
 	}
 }
 
-// verifyViaSocket runs the menu bar's "Verify Card Now" and returns the card.
+// verifyViaSocket runs the panel's "Check inserted card" and returns the card.
 func (s *sim) verifyViaSocket(c *check) (map[string]any, error) {
 	// The card run that just reported may still be releasing the card for
 	// a moment; the menu shows "already being checked" in that case, and a
@@ -108,13 +108,13 @@ func (s *sim) verifyViaSocket(c *check) (map[string]any, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	s.drainReports() // Verify Card Now saves a report too; don't let insert() mistake it for the next run's
+	s.drainReports() // Check inserted card saves a report too; don't let insert() mistake it for the next run's
 	card, ok := m["card"].(map[string]any)
 	if m["ok"] != true || !ok {
 		return nil, fmt.Errorf("verify_card failed: %v", m)
 	}
 	safe := card["safe_to_format"] == true
-	c.note("Verify Card Now → safe to format: %v", safe)
+	c.note("Check inserted card → safe to format: %v", safe)
 	return card, nil
 }
 
@@ -218,6 +218,16 @@ var scenarios = []scenario{
 				newest, _ := cards[0].(map[string]any)
 				c.expect(newest["files_reused"] == float64(8), "newest files_reused = %v, want 8", newest["files_reused"])
 				c.note("menu Recent Cards: %d checks, newest reused %v files", len(cards), newest["files_reused"])
+
+				// The receipt inside the panel: every file, and both tallies.
+				full, err := s.call(fmt.Sprintf(`{"command":"card_report","id":%v}`, newest["id"]))
+				if err != nil {
+					return err
+				}
+				files, _ := full["files"].([]any)
+				c.expect(len(files) == 8 && full["library_verified"] == float64(8) && full["backup_verified"] == float64(8),
+					"card_report = %d files, library %v, backup %v, want 8 each",
+					len(files), full["library_verified"], full["backup_verified"])
 			}
 			return nil
 		},
@@ -256,7 +266,7 @@ var scenarios = []scenario{
 	{
 		id:    "backup-unplugged",
 		title: "Backup drive not plugged in",
-		story: "You insert the card with the backup drive unplugged, then plug it in and press Verify Card Now.",
+		story: "You insert the card with the backup drive unplugged, then plug it in and press Check inserted card.",
 		run: func(s *sim, c *check) error {
 			if err := s.eject(); err != nil {
 				return err
@@ -339,7 +349,7 @@ var scenarios = []scenario{
 	{
 		id:    "corrupt-library-copy",
 		title: "A library copy gets corrupted",
-		story: "One byte in the middle of an imported RAW changes on disk. Verify Card Now must notice.",
+		story: "One byte in the middle of an imported RAW changes on disk. Check inserted card must notice.",
 		run: func(s *sim, c *check) error {
 			lib, err := s.libraryFile(".arw")
 			if err != nil {
@@ -362,7 +372,7 @@ var scenarios = []scenario{
 			c.expect(card["safe_to_format"] == false, "a corrupt library copy must block formatting")
 			c.expect(strings.Contains(problemsOf(card), "byte-for-byte"), "problem should name the mismatch: %s", problemsOf(card))
 			c.expect(strings.HasPrefix(s.lastReadSummary(), "full check:"),
-				"Verify Card Now must re-read everything, got %q", s.lastReadSummary())
+				"Check inserted card must re-read everything, got %q", s.lastReadSummary())
 			c.note("problem: %s", problemsOf(card))
 
 			if err := os.WriteFile(lib, orig, 0o644); err != nil {

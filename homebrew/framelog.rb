@@ -17,8 +17,8 @@ cask "framelog" do
   app "Framelog.app"
 
   caveats <<~EOS
-    Open Framelog from Applications, then click "Install Core…" in its menu
-    bar menu to start the background daemon.
+    Open Framelog from Applications, then click its menu bar icon and
+    "Install core" to start the background daemon.
   EOS
 
   zap trash: [

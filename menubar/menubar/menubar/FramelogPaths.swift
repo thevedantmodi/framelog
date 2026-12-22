@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-enum FramelogPaths {
+nonisolated enum FramelogPaths {
     static var photosDir: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Photos")
     }

@@ -210,6 +210,9 @@ Lightroom's relationship to `originals/`.
 - **FL-707 ✓ — Configurable file types** — known camera types (all on by default) can be
   switched off; custom extensions can be added; switched-off types are "ignored" on the
   card report. `set_import_types`, `PROTOCOL.md §12`.
+- **FL-709 ✓ — Aperture panel** — the text menu is replaced by a SwiftUI panel
+  (`PanelController`, floats and can stay open): a dial for progress and verdict, recent cards, receipts
+  with every file (`card_report`), settings. Liquid Glass controls, light and dark.
 
 ### FL-404 follow-up ✓
 

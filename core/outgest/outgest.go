@@ -19,6 +19,7 @@ import (
 	"github.com/thevedantmodi/framelog/core/config"
 	"github.com/thevedantmodi/framelog/core/db"
 	"github.com/thevedantmodi/framelog/core/exif"
+	"github.com/thevedantmodi/framelog/core/hasher"
 	"github.com/thevedantmodi/framelog/core/logging"
 )
 
@@ -48,10 +49,14 @@ const (
 	ResultMoved   Result = "moved"
 	ResultSkipped Result = "skipped"
 	ResultFailed  Result = "failed"
+	// ResultSkippedDifferent is a skip where the filed file with the same name
+	// has different content, such as a re-export. Left alone, but reported:
+	// the user has to pick a version.
+	ResultSkippedDifferent Result = "skipped_different"
 )
 
-// Counts tallies the per-run outcomes.
-type Counts struct{ Moved, Skipped, Failed int }
+// Counts tallies the per-run outcomes. Skipped includes SkippedDifferent.
+type Counts struct{ Moved, Skipped, SkippedDifferent, Failed int }
 
 // Pipeline holds resolved dependencies for an outgest run.
 type Pipeline struct {
@@ -121,7 +126,9 @@ const captureLayout = "2006:01:02 15:04:05"
 //     os.Rename is safe here because source and dest are on the same
 //     filesystem — destDir is always under filepath.Dir(path), never a
 //     cross-volume move.
-//  3. If dest already exists → ResultSkipped (idempotent on repeated runs).
+//  3. If dest already exists → ResultSkipped when it has the same content
+//     (idempotent on repeated runs), ResultSkippedDifferent when it doesn't.
+//     Neither touches the files.
 //  4. MkdirAll + Rename.
 //  5. Extract hash8 from filename; if found, UpdateStatusByHashPrefix →
 //     StatusPublished. A false return (no DB row) is silently ignored —
@@ -149,7 +156,17 @@ func (p *Pipeline) OrganizeFile(path string) (Result, error) {
 
 	// Step 3: already organized on a previous run → idempotent skip.
 	if _, err := os.Stat(dest); err == nil {
-		return ResultSkipped, nil
+		same, err := sameContent(path, dest)
+		if err != nil {
+			return p.fail(path, fmt.Errorf("compare with filed copy: %w", err))
+		}
+		if same {
+			return ResultSkipped, nil
+		}
+		p.Logger.Log(logging.PrefixOutgest, fmt.Sprintf(
+			"not filed: %s, a different version is already in %04d/%02d",
+			filepath.Base(path), captureTime.Year(), int(captureTime.Month())))
+		return ResultSkippedDifferent, nil
 	}
 
 	// Step 4: create the subdirectory and move the file.
@@ -172,6 +189,28 @@ func (p *Pipeline) OrganizeFile(path string) (Result, error) {
 	}
 
 	return ResultMoved, nil
+}
+
+// sameContent compares sizes first, so two versions of a large export are
+// almost never read in full.
+func sameContent(a, b string) (bool, error) {
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false, err
+	}
+	fb, err := os.Stat(b)
+	if err != nil {
+		return false, err
+	}
+	if fa.Size() != fb.Size() {
+		return false, nil
+	}
+	ha, err := hasher.HashFile(a)
+	if err != nil {
+		return false, err
+	}
+	hb, err := hasher.HashFile(b)
+	return ha == hb, err
 }
 
 // fail logs the failure and returns ResultFailed.
@@ -221,6 +260,9 @@ func (p *Pipeline) RunOutgest() (Counts, error) {
 			counts.Moved++
 		case ResultSkipped:
 			counts.Skipped++
+		case ResultSkippedDifferent:
+			counts.Skipped++
+			counts.SkippedDifferent++
 		case ResultFailed:
 			counts.Failed++
 		}
