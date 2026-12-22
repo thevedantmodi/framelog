@@ -98,11 +98,9 @@ struct FileTypesPage: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             if let note = status.note { Text(note).font(.system(size: 12.5)) }
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    WideButton(label: "Add type") { status.addFileType() }
-                    WideButton(label: "Reset") { status.resetFileTypes() }
-                }
+            HStack(spacing: 8) {
+                WideButton(label: "Add type") { status.addFileType() }
+                WideButton(label: "Reset") { status.resetFileTypes() }
             }
         }
     }

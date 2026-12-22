@@ -46,6 +46,8 @@ extension RowTone {
 }
 
 // A Liquid Glass button that gives a little when pressed.
+// Don't group these in a GlassEffectContainer: inside one, scaleEffect slides
+// the button down and to the right instead of shrinking it in place.
 struct GlassButtonStyle<S: Shape>: ButtonStyle {
     var shape: S
     var tint: Color?

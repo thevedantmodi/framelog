@@ -214,25 +214,23 @@ struct HomePage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let action = hero.action { mainButton(action) }
-            GlassEffectContainer(spacing: 6) {
-                HStack(spacing: 6) {
-                    ToolButton(
-                        label: "Import", symbol: "square.and.arrow.down", busy: status.isRunning(.ingest)
-                    ) { status.run(.ingest) }
-                    .disabled(!idle)
-                    .help("Import anything waiting in the inbox folder")
-                    ToolButton(label: "Exports", symbol: "folder", busy: status.isRunning(.outgest)) {
-                        status.run(.outgest)
-                    }
-                    .disabled(!up || s.isPaused)
-                    .help("File finished exports from the processed folder")
-                    ToolButton(
-                        label: s.isPaused ? "Resume" : "Pause",
-                        symbol: s.isPaused ? "play" : "pause"
-                    ) { status.togglePause() }
-                    .disabled(!up || status.pauseToggleInFlight)
-                    ToolButton(label: "More", symbol: "ellipsis") { go(.settings) }
+            HStack(spacing: 6) {
+                ToolButton(
+                    label: "Import", symbol: "square.and.arrow.down", busy: status.isRunning(.ingest)
+                ) { status.run(.ingest) }
+                .disabled(!idle)
+                .help("Import anything waiting in the inbox folder")
+                ToolButton(label: "Exports", symbol: "folder", busy: status.isRunning(.outgest)) {
+                    status.run(.outgest)
                 }
+                .disabled(!up || s.isPaused)
+                .help("File finished exports from the processed folder")
+                ToolButton(
+                    label: s.isPaused ? "Resume" : "Pause",
+                    symbol: s.isPaused ? "play" : "pause"
+                ) { status.togglePause() }
+                .disabled(!up || status.pauseToggleInFlight)
+                ToolButton(label: "More", symbol: "ellipsis") { go(.settings) }
             }
         }
     }
