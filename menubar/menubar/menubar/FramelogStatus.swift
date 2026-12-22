@@ -247,6 +247,10 @@ enum CoreRestartState {
     }
 }
 
+// Poll cadence (PROTOCOL.md §5): 15 s when idle — don't change that number —
+// and 2 s while the core is working or the panel is open.
+func pollInterval(busy: Bool, panelOpen: Bool) -> TimeInterval { busy || panelOpen ? 2 : 15 }
+
 // Work the panel can start; the raw value is the socket command.
 enum CoreJob: String {
     case ingest = "ingest_now"
@@ -290,6 +294,9 @@ final class FramelogStatus: ObservableObject {
     @Published private(set) var warnings: [String] = []
     // Every known file type (on or off) plus custom ones, from status.
     @Published private(set) var fileTypes: [FileTypeInfo] = []
+    private var isBusy = false
+    private var isPanelOpen = false
+    private var volumeChanges: Set<AnyCancellable> = []
     private var isRefreshing = false
     private var refreshAgain = false
 
@@ -323,23 +330,40 @@ final class FramelogStatus: ObservableObject {
         requestNotificationPermissionIfNeeded()
         refreshLoginItemStatus()
         scheduleTimer(busy: false)
+        watchVolumes()
         refresh()  // may switch to the fast cadence if the core is busy
         #if DEBUG
             Task { showDemoWindow(self) }
         #endif
     }
 
-    // Poll cadence (PROTOCOL.md §5): 15 s when idle — don't change that
-    // number — and 2 s while the core reports activity, so copy / verify
-    // progress in the open panel actually moves. Notifications only fire on
-    // transitions, so the faster cadence can't spam them.
+    // Notifications only fire on transitions, so the faster cadence can't
+    // spam them.
     private func scheduleTimer(busy: Bool) {
-        let interval: TimeInterval = busy ? 2 : 15
+        isBusy = busy
+        let interval = pollInterval(busy: busy, panelOpen: isPanelOpen)
         guard interval != timerInterval else { return }
         timerInterval = interval
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    // The panel opened or closed: poll faster while someone is looking.
+    func panelOpened(_ open: Bool) {
+        isPanelOpen = open
+        scheduleTimer(busy: isBusy)
+        if open { refresh() }
+    }
+
+    // A drive or card was connected or removed: don't wait for the next poll.
+    private func watchVolumes() {
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            center.publisher(for: name)
+                .sink { [weak self] _ in self?.refresh() }
+                .store(in: &volumeChanges)
         }
     }
 

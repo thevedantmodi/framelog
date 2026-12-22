@@ -45,9 +45,11 @@ struct ContentView: View {
         .padding(EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 20))
         .frame(width: panelSize.width, height: panelSize.height)
         .clipped()
-        // Opening the panel shouldn't show an answer up to 15 s old.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            status.refresh()
+            status.panelOpened(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            status.panelOpened(false)
         }
     }
 

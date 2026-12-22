@@ -312,7 +312,7 @@ everything were fine.
 
 ## 5. Notification / freshness model
 
-No push channel. The frontend polls `status` on a 15-second timer (and once when the panel opens) and diffs
+No push channel. The frontend polls `status` on a 15-second timer and diffs
 `last_import` / `photo_count` against the previous poll. If `last_import` advanced, a
 local `UserNotification` fires. This handles SD-card-triggered ingests (which happen
 entirely inside the core with no frontend request).
@@ -332,6 +332,10 @@ goes idle before the next one starts, the frontend treats a run as finished only
 the core has reported idle for ~4 s (two fast polls), and keeps the 2 s cadence until
 then; after that it drops back to 15 s (immediately if the core stops answering).
 Notifications are transition-only, so the fast cadence cannot multiply them.
+
+The frontend also polls every 2 seconds while its panel is open, and once immediately
+when macOS reports a volume mounted or unmounted, so an unplugged drive or a new card
+shows right away.
 
 ## 6. XMP / git behaviour
 

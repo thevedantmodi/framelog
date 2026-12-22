@@ -74,6 +74,12 @@ final class PanelStateTests: XCTestCase {
         XCTAssertEqual(hero(s).kind, .working, "a run already going finishes, so show it")
     }
 
+    func testPollInterval() {
+        XCTAssertEqual(pollInterval(busy: false, panelOpen: false), 15)
+        XCTAssertEqual(pollInterval(busy: true, panelOpen: false), 2)
+        XCTAssertEqual(pollInterval(busy: false, panelOpen: true), 2)
+    }
+
     // MARK: Working
 
     func testWorkingText() {
