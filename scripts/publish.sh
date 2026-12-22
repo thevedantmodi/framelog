@@ -188,6 +188,25 @@ done
 SHA=$(shasum -a 256 "$DMG" | cut -d' ' -f1)
 echo "  Framelog-$V.dmg  $SHA"
 
+# Notes written for this version win; otherwise GitHub lists the merged PRs.
+NOTES=$SRC/docs/release-notes/$V.md
+if [ -s "$NOTES" ]; then
+	notes=(--notes-file "$NOTES")
+	echo "  release notes: docs/release-notes/$V.md"
+else
+	notes=(--generate-notes --notes "## Install
+
+\`\`\`bash
+brew tap thevedantmodi/framelog
+brew install --cask framelog
+xattr -dr com.apple.quarantine /Applications/Framelog.app
+open /Applications/Framelog.app
+\`\`\`
+
+Or download \`Framelog-$V.dmg\` below and drag \`Framelog.app\` to \`/Applications\`, then run the last two commands. They are needed because this app is not notarized by Apple.")
+	echo "  release notes: automatic (no docs/release-notes/$V.md in $TAG)"
+fi
+
 # GitHub may have caught up while this Mac was building.
 state=$(release_state)
 [ "$state" = none ] || finish_published
@@ -221,17 +240,7 @@ state=$(release_state)
 [ "$state" = none ] || finish_published
 
 say "Publishing $TAG"
-gh release create "$TAG" "$DMG" --repo "$REPO" --verify-tag --title "Framelog $V" \
-	--generate-notes --notes "## Install
-
-\`\`\`bash
-brew tap thevedantmodi/framelog
-brew install --cask framelog
-xattr -dr com.apple.quarantine /Applications/Framelog.app
-open /Applications/Framelog.app
-\`\`\`
-
-Or download \`Framelog-$V.dmg\` below and drag \`Framelog.app\` to \`/Applications\`, then run the last two commands. They are needed because this app is not notarized by Apple."
+gh release create "$TAG" "$DMG" --repo "$REPO" --verify-tag --title "Framelog $V" "${notes[@]}"
 [ "$(published_sha)" = "$SHA" ] || die "the uploaded DMG does not match the one built here; Homebrew was not updated"
 update_tap "$SHA"
 say "Framelog $V is published: https://github.com/$REPO/releases/tag/$TAG"
