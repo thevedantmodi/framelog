@@ -99,7 +99,7 @@ You generally don't need to open the app at all, but here's what's in the panel:
 | Where | What it does |
 |---|---|
 | Dial | A ring that fills while a card is copied, imported, backed up and verified. Green: safe to format. Amber: needs you. Dashed: the background daemon isn't running. The menu bar icon is a small version of it. |
-| Rows under the dial | The last card and your backup drive. After a card, how many of its files are on this Mac and on the drive. |
+| Rows under the dial | The last card and your backup drive. After a card, how many of its files are on this Mac and on the drive. Click the drive to open your backup in Finder. |
 | Import | Import anything waiting in `~/Photos/inbox/`, without waiting for a card. |
 | Exports | File anything sitting in `processed/`. |
 | Pause / Resume | Stop all automatic imports and exports (e.g. before you unplug a drive). Nothing is lost; pending work runs once you resume. |

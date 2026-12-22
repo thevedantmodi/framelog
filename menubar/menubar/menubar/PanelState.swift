@@ -211,7 +211,7 @@ func librarySubtitle(_ s: PanelInput, now: Date) -> String {
 
 enum RowTone { case normal, muted, good, warning }
 enum RowIcon { case card, mac, drive }
-enum RowTarget: Equatable { case cards, lastReceipt, settings, none }
+enum RowTarget: Equatable { case cards, lastReceipt, settings, backupFolder, chooseDrive, none }
 
 struct PanelRow: Equatable, Identifiable {
     var icon: RowIcon
@@ -254,16 +254,26 @@ func makeRows(_ s: PanelInput, hero: Hero) -> [PanelRow] {
     }
 }
 
+// Where the photos are on the drive (backup.DestDir in the core), or the drive
+// itself before the first backup. Nil when it isn't connected.
+func backupFolder(path: String, exists: (String) -> Bool) -> String? {
+    guard !path.isEmpty else { return nil }
+    return [(path as NSString).appendingPathComponent("originals"), path].first(where: exists)
+}
+
 func verdictText(_ c: CardInfo) -> String { c.safeToFormat ? "Safe to format" : "Don’t format" }
 
 private func driveRow(_ s: PanelInput) -> PanelRow {
-    var row = PanelRow(icon: .drive, label: s.driveName, value: "Connected", tone: .muted, target: .settings)
+    var row = PanelRow(icon: .drive, label: s.driveName, value: "Connected", tone: .muted, target: .backupFolder)
     if s.rcloneMissing {
         (row.label, row.value, row.tone) = ("Backup", "rclone isn’t installed", .warning)
+        row.target = .settings
     } else if !s.backupConfigured {
         (row.label, row.value) = ("Backup", "Not set up")
+        row.target = .chooseDrive
     } else if !s.backupMounted {
         (row.value, row.tone) = ("Not connected", .warning)
+        row.target = .none
     }
     return row
 }
@@ -283,14 +293,17 @@ private func copyRows(_ s: PanelInput, card c: CardInfo) -> [PanelRow] {
     switch c.backupState {
     case "not_configured":
         rows.append(
-            PanelRow(icon: .drive, label: "Backup", value: "Not set up", tone: .muted, target: .settings))
+            PanelRow(icon: .drive, label: "Backup", value: "Not set up", tone: .muted, target: .chooseDrive))
     case "drive_missing":
         rows.append(
             PanelRow(
                 icon: .drive, label: s.driveName, value: "No copy checked", tone: .warning,
                 target: .lastReceipt))
     default:
-        rows.append(row(.drive, s.driveName, receipt?.backupVerified))
+        var drive = row(.drive, s.driveName, receipt?.backupVerified)
+        // Nothing to explain when every copy is there, so show the copies.
+        if drive.tone == .good && s.backupMounted { drive.target = .backupFolder }
+        rows.append(drive)
     }
     return rows
 }

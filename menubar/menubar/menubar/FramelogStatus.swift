@@ -733,6 +733,13 @@ final class FramelogStatus: ObservableObject {
         NSWorkspace.shared.open(FramelogPaths.reportsDir)
     }
 
+    func openBackupFolder() {
+        let path = panel.backup?.path ?? ""
+        guard let folder = backupFolder(path: path, exists: { FileManager.default.fileExists(atPath: $0) })
+        else { return say("Can’t find the backup folder") }
+        NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true))
+    }
+
     // MARK: Notifications (FL-405)
 
     private func requestNotificationPermissionIfNeeded() {

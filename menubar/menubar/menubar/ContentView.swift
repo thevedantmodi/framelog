@@ -165,6 +165,8 @@ struct HomePage: View {
             case .cards: go(.cards(back: .home))
             case .lastReceipt: openLastReceipt()
             case .settings: go(.settings)
+            case .backupFolder: status.openBackupFolder()
+            case .chooseDrive: status.chooseAndSetBackupDrive()
             case .none: break
             }
         } label: {

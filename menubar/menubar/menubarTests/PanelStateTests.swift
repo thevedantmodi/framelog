@@ -193,6 +193,28 @@ final class PanelStateTests: XCTestCase {
         XCTAssertEqual(makeRows(s, hero: hero(s)).last?.value, "Not connected")
     }
 
+    func testDriveRowOpensBackupFolder() {
+        var s = input()
+        func target() -> RowTarget? { makeRows(s, hero: hero(s)).last?.target }
+        XCTAssertEqual(target(), .backupFolder)
+        s.lastCard = card()
+        XCTAssertEqual(target(), .backupFolder, "every copy is there")
+        s.lastCard = card(safe: false, backup: "incomplete", bad: 2)
+        XCTAssertEqual(target(), .lastReceipt, "say which copies are missing")
+        s.lastCard = nil
+        s.backupMounted = false
+        XCTAssertEqual(target(), RowTarget.none)
+        s.backupConfigured = false
+        XCTAssertEqual(target(), .chooseDrive)
+    }
+
+    func testBackupFolder() {
+        XCTAssertEqual(backupFolder(path: "/Volumes/Nate", exists: { _ in true }), "/Volumes/Nate/originals")
+        XCTAssertEqual(backupFolder(path: "/Volumes/Nate", exists: { $0 == "/Volumes/Nate" }), "/Volumes/Nate")
+        XCTAssertNil(backupFolder(path: "/Volumes/Nate", exists: { _ in false }))
+        XCTAssertNil(backupFolder(path: "", exists: { _ in true }))
+    }
+
     func testDriveName() {
         XCTAssertEqual(backupDriveName(path: "/Volumes/Nate"), "Nate")
         XCTAssertEqual(backupDriveName(path: "/Volumes/Nate/Photos"), "Nate")
