@@ -222,10 +222,10 @@ struct HomePage: View {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     ToolButton(
-                        label: "Sort inbox", symbol: "square.and.arrow.down", busy: status.isRunning(.ingest)
+                        label: "Import", symbol: "square.and.arrow.down", busy: status.isRunning(.ingest)
                     ) { status.run(.ingest) }
                     .disabled(!idle)
-                    .help("Moves photos from inbox to originals, sorted by date. Cards import on their own.")
+                    .help("Imports photos you put in the inbox folder. Cards import on their own.")
                     ToolButton(label: "Sort exports", symbol: "folder", busy: status.isRunning(.outgest)) {
                         status.run(.outgest)
                     }
