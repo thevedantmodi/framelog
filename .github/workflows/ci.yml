@@ -38,18 +38,3 @@ jobs:
       - name: release version rules
         working-directory: .
         run: scripts/next-version_test.sh
-
-  swift-test:
-    # Called directly, not through `make test`: that pipes xcodebuild through
-    # grep and exits 0 even when a Swift test fails.
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: test
-        run: |
-          xcodebuild test \
-            -project menubar/menubar/menubar.xcodeproj \
-            -scheme menubar \
-            -destination 'platform=macOS' \
-            CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=

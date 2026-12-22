@@ -95,9 +95,10 @@ backup or verification behaviour, add or update a scenario in
 
 **Merging a PR to `main` can publish a release.** `auto-release.yml` reads the
 titles of the PRs merged since the last tag: `fix:`/`perf:` = patch, `feat:` =
-minor, other types = no release. It runs the Go and Swift tests, bumps
+minor, other types = no release. It runs the Go tests, bumps
 `VERSION`, tags, and publishes. So the PR title is a release decision, and the
-app must be tried **before** merging. Add the `no-release` label to hold a PR
+app must be tried **before** merging. CI does not run the Swift tests: run
+`xcodebuild test` locally before merging a Swift change. Add the `no-release` label to hold a PR
 back (it ships with the next release). A breaking change (`feat!:`) blocks
 automatic releases until it is released by hand. Full details:
 `docs/RELEASE_RUNBOOK.md`.

@@ -17,9 +17,14 @@ titles of all PRs merged since the last version tag. The highest one wins:
 | `docs:` / `test:` / `chore:` / `ci:` / `refactor:` / anything else | none |
 | any type with `!`, e.g. `feat!:` | none — release it by hand |
 
-It then runs the Go and Swift tests, commits the new `VERSION`, tags it, and
+It then runs the Go tests, commits the new `VERSION`, tags it, and
 runs `release.yml` to build and publish. There is no pause after merging, so
-**try the app from the PR's branch first**.
+**try the app from the PR's branch first**. Swift tests are not run by CI, so for
+Swift changes also run them on your Mac before merging:
+
+```bash
+xcodebuild test -project menubar/menubar/menubar.xcodeproj -scheme menubar -destination 'platform=macOS'
+```
 
 - **Hold a PR back:** add the `no-release` label before merging. Its code still
   ships with the next release, whichever PR causes that.
