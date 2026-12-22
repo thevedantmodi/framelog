@@ -82,7 +82,10 @@ CREATE TABLE IF NOT EXISTS backup_runs (
 - Core opens with `PRAGMA journal_mode=WAL;` and `busy_timeout=2000`.
 - Frontend opens read-only using the `immutable=1` URI parameter
   (`file:<path>?immutable=1`) to avoid needing write access for the WAL `-shm` file.
-  Frontend never writes to this file.
+  Frontend never writes to this file. `immutable=1` also skips the write-ahead log, so
+  this reading can miss the newest imports. The frontend uses it for the photo count only
+  until the core has answered `status` once; after that `photo_count` / `last_import` from
+  `status` are what it shows.
 - `status` lifecycle:
   - `raw` — set on ingest insert.
   - `edited` — set by the XMP watcher when it commits a sidecar change for that file's
@@ -133,7 +136,11 @@ never leaves the frontend holding a dead connection.
 {"command": "card_report", "id": 12}
 {"command": "set_import_types", "types": [".arw", ".hif", ".mp4"]}
 {"command": "set_import_types", "types": null}
+{"command": "remove_photos", "paths": ["/Users/me/Photos/originals/2026/05/13"], "dry_run": true}
+{"command": "remove_photos", "paths": ["…"], "from_backup": true, "expected": 799}
 ```
+
+`remove_photos` moves library photos to the Trash; see §14.
 
 `set_import_types` replaces the set of file types imported from cards (§12) and
 persists it in `framelog_config.json` (`"import_types"`). `null` or a missing `types`
@@ -225,6 +232,8 @@ Pause state is in-memory only — it resets to unpaused on every daemon restart
 {"protocol_version": 1, "ok": true, "card": { …same shape as last_card… }}
 {"protocol_version": 1, "ok": true, "outcome": "failed", "files_copied": 10,
  "files_failed": 2, "files_kept": 0, "backup_error": "Backup drive is full", "catalog_error": ""}
+{"protocol_version": 1, "ok": true, "photos": 799, "bytes": 25300000000, "file_types": "CR3 799",
+ "on_backup": 799, "removed": 799, "failed": 0}
 {"protocol_version": 1, "ok": true}
 {"protocol_version": 1, "ok": true, "paused": true}
 {"protocol_version": 1, "ok": false, "error": "ingest_already_running"}
@@ -335,7 +344,8 @@ visible through a crash loop but is never shown for a later, unrelated stop.
 
 No push channel. The frontend polls `status` on a 15-second timer and diffs
 `last_import` / `photo_count` against the previous poll. If `last_import` advanced, a
-local `UserNotification` fires. This handles SD-card-triggered ingests (which happen
+local `UserNotification` fires. Only answers from the core count, and the first one
+seeds the comparison. This handles SD-card-triggered ingests (which happen
 entirely inside the core with no frontend request).
 
 The same poll drives two more notifications, each fired only on a transition (the
@@ -663,11 +673,47 @@ as `<backup>/catalog/catalog-YYYYMMDDTHHMMSSZ.db` (UTC; no colons, for exFAT).
 - **The newest 10 are kept** (`backup.MaxCatalogSnapshots`). Older ones are deleted only
   after the new one is in place, and only regular files with exactly the name above. An old
   snapshot is kept beyond the limit if it lists **more** photos than the new one, or cannot
-  be read: Framelog never removes photos from the catalog, so a smaller catalog means it was
-  emptied or damaged, and no number of later backups may push out the good copy.
+  be read: a smaller catalog may mean it was emptied or damaged, and no number of later
+  backups may push out the good copy. After photos are removed on purpose (§14) this keeps
+  up to 10 older snapshots for longer than usual, which is harmless.
 - **Never affects photos:** a failed snapshot is logged (§7) and shown as a warning
   (`backup.catalog_error`, §3). It does not change the backup's outcome or `pending`, and
   card verification does not look at it. The next backup tries again.
 
 The card check runs after the backup, so an import's own card report is in the *next*
 snapshot, not the one saved by that import.
+
+## 14. Removing photos
+
+`remove_photos` takes photos out of the library: their files and sidecars go to the Trash
+and their `photos` rows are deleted. Nothing is ever deleted outright. It is the only
+operation that removes library photos, and the only one that touches the backup's.
+
+**Request.** `paths` are absolute files or folders inside `originals/`; folders are searched.
+`dry_run: true` only counts. A real run must repeat the dry run's `photos` as `expected`; any
+other number changes nothing and answers `selection_changed`, so the user never removes more
+than they were shown. `from_backup: true` also moves the copies in `<backup>/originals/`
+to that drive's own Trash.
+
+**What is selected.** Regular files of any type outgest files (§12: known, imported, or PNG),
+whether or not the catalog lists them. Hidden files, links and other types are left alone. An
+`.xmp` / `.xml` sidecar goes with its photo unless another photo of the same name stays.
+
+**Reply**, when finished: `photos`, `bytes` and `file_types` describe the selection,
+`on_backup` how many have a copy on the connected drive (0 when it isn't connected).
+`removed` / `failed` are 0 in a dry run; `failed` photos are still in the library, and the
+log names them.
+
+**Order.** In batches of 50: backup copy, then catalog row, then library file. Interrupted
+anywhere, the photo is still in the library, so it can be selected again. A photo whose
+backup copy can't go to the Trash is not removed from the library either. A photo whose
+library file can't gets its row back. If the backup drive disappears, the run stops.
+
+**Afterwards.** The core doesn't remember removed photos: a card that still holds one
+imports it again. To undo a removal, move the files from the Trash to `inbox/`.
+
+Errors: `ingest_already_running` (an import, backup, or card copy or check is in progress),
+`outside_library`, `whole_library` (`originals/` itself), `selection_changed`,
+`backup_not_connected`, `trash_unavailable` (macOS's `trash` command, macOS 15 and later,
+was not found), `internal_error`. Works while paused. Older daemons answer
+`unknown_command`.

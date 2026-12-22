@@ -619,6 +619,40 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return err
 }
 
+// TakePhotos deletes the rows whose imported_path is one of paths, all or none,
+// and returns them so InsertPhoto can put back any whose file stayed.
+func TakePhotos(db *sql.DB, paths []string) ([]Photo, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck — no-op after Commit
+	var out []Photo
+	for _, path := range paths {
+		rows, err := tx.Query(`
+DELETE FROM photos WHERE imported_path = ?
+RETURNING hash, COALESCE(original_filename, ''), imported_path, camera_model, COALESCE(capture_date, ''),
+          COALESCE(import_timestamp, ''), gps_lat, gps_lon, COALESCE(status, ''), COALESCE(quick_hash, '')`, path)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var p Photo
+			if err := rows.Scan(&p.Hash, &p.OriginalFilename, &p.ImportedPath, &p.CameraModel, &p.CaptureDate,
+				&p.ImportTimestamp, &p.GPSLat, &p.GPSLon, &p.Status, &p.QuickHash); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out = append(out, p)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, tx.Commit()
+}
+
 // Status values are the closed set defined in PROTOCOL.md §1. Use these
 // constants instead of bare strings so a typo is a compile error, not a
 // silent wrong-status write.

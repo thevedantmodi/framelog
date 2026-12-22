@@ -21,7 +21,8 @@ and performs a correctness check against the card.
   just their names or how many there are. Every card gets a receipt showing where
   each file went.
 - **Keep a second copy.** Choose an external drive and every import is backed up
-  to it. Changing or deleting a photo on your Mac never changes its backup.
+  to it. Changing or deleting a photo on your Mac never changes its backup. (Only
+  **Remove photos** can, if you ask it to.)
 - **Use the editor you like.** Your photos are just files in ordinary folders,
   ready for Lightroom or any other app. Exports are automatically sorted too!
 
@@ -122,6 +123,16 @@ both are kept: the newer one gets `-2` at the end of its name.
 
 The catalog is saved to your backup drive too. If you lose it or move to a new
 Mac, see [Restoring the catalog](docs/RESTORE_CATALOG.md).
+
+## Removing photos
+
+Click **Settings → Remove photos** and choose photos or whole folders. Framelog
+shows how many you picked, then moves them to the Trash. It can remove the copies on
+your backup drive too, if the drive is connected. The space is freed when you empty
+the Trash.
+
+Changed your mind? Move them from the Trash to `~/Photos/inbox/` and click **Import**.
+If a card still has a photo you removed, inserting it imports that photo again.
 
 ## Edit history (optional)
 

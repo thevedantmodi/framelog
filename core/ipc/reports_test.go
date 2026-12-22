@@ -80,6 +80,45 @@ func startReportServer(t *testing.T, r ReportProvider, c CardVerifier, b BackupR
 	return s
 }
 
+type fakeRemover struct {
+	got ingest.Removal
+	res ingest.RemovalResult
+	err error
+}
+
+func (f *fakeRemover) RemovePhotos(r ingest.Removal) (ingest.RemovalResult, error) {
+	f.got = r
+	return f.res, f.err
+}
+
+func TestRemovePhotos_Wire(t *testing.T) {
+	s := startReportServer(t, nil, nil, nil)
+	const payload = `{"command":"remove_photos","paths":["/p/a.cr3"],"from_backup":true,"expected":3}`
+	if m := dialJSON(t, s.SocketPath, payload); m["error"] != "internal_error" {
+		t.Errorf("without a remover: %v", m)
+	}
+	f := &fakeRemover{res: ingest.RemovalResult{Photos: 3, Bytes: 9, FileTypes: "CR3 3", OnBackup: 2, Removed: 2, Failed: 1}}
+	s.Remover = f
+	m := dialJSON(t, s.SocketPath, payload)
+	for k, want := range map[string]any{"ok": true, "photos": 3.0, "bytes": 9.0, "file_types": "CR3 3",
+		"on_backup": 2.0, "removed": 2.0, "failed": 1.0} {
+		if m[k] != want {
+			t.Errorf("%s = %v, want %v", k, m[k], want)
+		}
+	}
+	if len(f.got.Paths) != 1 || f.got.Paths[0] != "/p/a.cr3" || !f.got.FromBackup || f.got.DryRun || f.got.Expected != 3 {
+		t.Errorf("request = %+v", f.got)
+	}
+	f.err = ingest.ErrWholeLibrary
+	if m := dialJSON(t, s.SocketPath, payload); m["error"] != "whole_library" {
+		t.Errorf("error = %v", m)
+	}
+	f.err = errors.New("disk on fire")
+	if m := dialJSON(t, s.SocketPath, payload); m["error"] != "internal_error" {
+		t.Errorf("error = %v", m)
+	}
+}
+
 func TestStatus_IncludesActivityBackupAndLastCard(t *testing.T) {
 	fr := &fakeReports{
 		act: activity.Snapshot{Phase: activity.PhaseVerifying, Volume: "Untitled",

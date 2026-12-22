@@ -130,6 +130,11 @@ type BackupRunner interface {
 	RunBackup() (db.BackupRun, error)
 }
 
+// PhotoRemover moves library photos to the Trash (ingest.Pipeline).
+type PhotoRemover interface {
+	RemovePhotos(ingest.Removal) (ingest.RemovalResult, error)
+}
+
 // BackupSummary is the "backup" object in the status response.
 type BackupSummary struct {
 	// Path is the configured backup root ("" = not configured), so the
@@ -249,6 +254,7 @@ type Server struct {
 	Reports ReportProvider
 	Card    CardVerifier
 	Backup  BackupRunner
+	Remover PhotoRemover
 	Logger  *logging.Logger
 	// Version is stamped by the build system and reported in status responses so
 	// the Swift app can detect when the bundled binary is newer than the running
@@ -326,6 +332,11 @@ type request struct {
 	Types *[]string `json:"types,omitempty"`
 	// ID is the report id for card_report.
 	ID int64 `json:"id,omitempty"`
+	// The rest is for remove_photos.
+	Paths      []string `json:"paths,omitempty"`
+	FromBackup bool     `json:"from_backup,omitempty"`
+	DryRun     bool     `json:"dry_run,omitempty"`
+	Expected   int      `json:"expected,omitempty"`
 }
 
 // Per-command response structs — separate types so each command gets exactly
@@ -433,6 +444,17 @@ type backupNowOKResp struct {
 	FilesKept       int    `json:"files_kept"`
 	Error           string `json:"backup_error"`
 	CatalogError    string `json:"catalog_error"`
+}
+
+type removePhotosOKResp struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	OK              bool   `json:"ok"`
+	Photos          int    `json:"photos"`
+	Bytes           int64  `json:"bytes"`
+	FileTypes       string `json:"file_types"`
+	OnBackup        int    `json:"on_backup"`
+	Removed         int    `json:"removed"`
+	Failed          int    `json:"failed"`
 }
 
 // deadline returns the configured ReadDeadline, defaulting to 5s.
@@ -664,6 +686,30 @@ func (s *Server) handleConn(conn net.Conn) {
 		s.writeResp(conn, backupNowOKResp{ProtocolVersion: 1, OK: true, Outcome: run.Outcome,
 			FilesCopied: run.FilesCopied, FilesFailed: run.FilesFailed, FilesKept: run.FilesKept, Error: run.Error,
 			CatalogError: run.CatalogError})
+
+	case "remove_photos":
+		if s.Remover == nil {
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "internal_error"})
+			return
+		}
+		r, err := s.Remover.RemovePhotos(ingest.Removal{
+			Paths: req.Paths, FromBackup: req.FromBackup, DryRun: req.DryRun, Expected: req.Expected})
+		if err != nil {
+			code := "internal_error"
+			for _, known := range []error{ingest.ErrIngestAlreadyRunning, ingest.ErrOutsideLibrary,
+				ingest.ErrWholeLibrary, ingest.ErrSelectionChanged, ingest.ErrBackupNotMounted, ingest.ErrTrashUnavailable} {
+				if errors.Is(err, known) {
+					code = known.Error()
+				}
+			}
+			if code == "internal_error" {
+				s.Logger.Log(logging.PrefixCore, fmt.Sprintf("ipc remove_photos error: %v", err))
+			}
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: code})
+			return
+		}
+		s.writeResp(conn, removePhotosOKResp{ProtocolVersion: 1, OK: true, Photos: r.Photos, Bytes: r.Bytes,
+			FileTypes: r.FileTypes, OnBackup: r.OnBackup, Removed: r.Removed, Failed: r.Failed})
 
 	case "pause":
 		if s.Pause == nil {

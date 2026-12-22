@@ -38,6 +38,8 @@ struct SettingsPage: View {
                         Toggle("Keep panel open", isOn: $keepPanelOpen)
                             .toggleStyle(PanelSwitchStyle())
                             .tooltip("Stays on top until you click the menu bar icon or press Esc")
+                        LinkRow(label: "Remove photos") { status.choosePhotosToRemove() }
+                            .disabled(!status.panel.coreReachable || status.isRemoving)
                         LinkRow(label: "Git remote", value: status.hasGitRemote ? "Set" : "Not set") {
                             status.configureGitRemote()
                         }

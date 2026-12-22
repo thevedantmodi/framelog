@@ -36,7 +36,7 @@ func (p *Preview) NewTypes() string {
 	for _, f := range p.New {
 		types[strings.ToUpper(strings.TrimPrefix(filepath.Ext(f.RelPath), "."))]++
 	}
-	return formatTypes(types)
+	return FormatTypes(types)
 }
 
 // Summary is the one-line log form.
