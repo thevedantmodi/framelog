@@ -127,7 +127,11 @@ and the tag. The tag push runs `.github/workflows/release.yml`: builds
 the GitHub Release, and rewrites `version`/`sha256` in the
 `thevedantmodi/homebrew-framelog` tap (needs the `TAP_TOKEN` secret).
 
-- **Run it from `main` only.** It commits and tags the *current* branch but
+- **`make publish`** builds and publishes the newest tag from this Mac when
+  GitHub's Mac runners are slow (`scripts/publish.sh`; `DRY_RUN=1` publishes
+  nothing). It is public like `make bump`: same go-ahead rule. It repeats the steps
+  of `release.yml`, so change both together.
+- **Run `make bump` from `main` only.** It commits and tags the *current* branch but
   pushes local `main` — from a feature branch the release is built from
   unmerged code that `origin/main` never gets.
 - **Never run it without an explicit go-ahead** — a pushed tag is public
