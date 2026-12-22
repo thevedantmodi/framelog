@@ -5,31 +5,40 @@
 **Know when your SD card is safe to format.**
 
 Framelog lives in your Mac's menu bar. Insert a card and it imports your new
-photos and videos, backs them up, and checks the copies against the card. Then it
-gives you a clear answer: safe to format, or not yet and why.
+photos and videos, organizes them cleanly, backs them up to a drive you choose,
+and performs a correctness check against the card.
 
 ## Why Framelog
 
+- **Import without sorting.** Insert the card, sit back, and relax. New files are
+  filed by date, ones you already have are skipped, and each file is given an
+  informative name:
+
+  ```
+  YYYYMMDD_HHMMSS_<8-character-hash>
+  ```
 - **Format without worrying.** Framelog checks the contents of your files, not
   just their names or how many there are. Every card gets a receipt showing where
   each file went.
-- **Import without sorting.** Insert the card and that's it. New files are filed by
-  date, and ones you already have are skipped.
 - **Keep a second copy.** Choose an external drive and every import is backed up
   to it. Changing or deleting a photo on your Mac never changes its backup.
-- **Use the editor you like.** Your photos are ordinary files in ordinary folders,
-  ready for Lightroom or any other app. Exports are sorted for you too.
+- **Use the editor you like.** Your photos are just files in ordinary folders,
+  ready for Lightroom or any other app. Exports are automatically sorted too!
 
 It imports RAW files from Sony, Canon, Nikon, Fujifilm, OM System and Panasonic
-cameras, plus DNG, JPEG, HEIF and video. You can add other file types in Settings.
+cameras, plus DNG, JPEG, HEIF and video. Need another type? Add it in
+**Settings → File types**.
 
 ## How it works
 
-1. **Insert a card.** Framelog finds what's new and copies it to
+1. **Choose a backup drive (optional).** Plug in an external drive and pick it under
+   **Settings → Backup drive**. Framelog backs up every import to it.
+2. **Insert a card.** Framelog finds what's new and copies it to
    `~/Photos/originals/`.
-2. **Wait for the green ring.** Your files are checked in your library and on your
-   backup drive. Green means you can format the card.
-3. **Edit and export.** Save exports to `~/Photos/processed/` and Framelog files
+3. **Wait for the green ring.** Your files are checked in your library, and on your
+   backup drive if you set one up. Green means you can format the card, and Framelog will alert you
+   to any failures.
+4. **Edit and export.** Save exports to `~/Photos/processed/` and Framelog files
    them by year and month.
 
 ## Install
@@ -57,8 +66,6 @@ core**. This starts the background part of Framelog, which also runs at login.
 3. Run the `xattr` line above, then open the app and click **Install core**.
 
 </details>
-
-To back up every import, choose a drive under **Settings → Backup drive**.
 
 ## Is my card safe to format?
 
