@@ -22,12 +22,17 @@ var (
 	SocketPath = filepath.Join(home, "Library", "Application Support", "Framelog", "framelog.sock")
 
 	// CrashLogPath is where launchd's StandardOutPath/StandardErrorPath point (FL-303).
-	// Deliberately separate from LogFile: logging.Logger already writes directly to LogFile
-	// AND to stdout, so pointing launchd's output capture at LogFile would duplicate every
-	// structured line. CrashLogPath catches only things that bypass logging.Logger entirely:
-	// uncaught panic stack traces (Go runtime writes to real stderr, not through Logger),
-	// or failures before logging.New even succeeds.
+	// Deliberately separate from LogFile, which logging.Logger writes directly. CrashLogPath
+	// catches only things that bypass logging.Logger entirely: uncaught panic stack traces
+	// (Go runtime writes to real stderr, not through Logger), or the error the daemon exits
+	// with, including failures before logging.New even succeeds. The daemon turns off the
+	// logger's stdout echo when its stdout is this file.
 	CrashLogPath = filepath.Join(home, "Library", "Logs", "Framelog", "crash.log")
+
+	// PreviousCrashLogPath keeps earlier crashes. A successful start moves CrashLogPath's
+	// content here, because the menu bar app shows CrashLogPath as the reason the core is
+	// down (see crashlog).
+	PreviousCrashLogPath = filepath.Join(home, "Library", "Logs", "Framelog", "crash.previous.log")
 
 	// BackupPath is where the deduped originals/ library gets synced after a
 	// successful ingest (FL-207). Empty/unset means backup is disabled.

@@ -70,12 +70,12 @@ var plistTmpl = template.Must(template.New("plist").Parse(`<?xml version="1.0" e
 // home directory used to derive StandardOutPath/StandardErrorPath.
 //
 // Both StandardOutPath and StandardErrorPath point at CrashLogPath (inside
-// ~/Library/Logs/Framelog/), NOT at config.LogFile (~/.Photos/framelog.log).
-// The distinction is intentional: logging.Logger writes directly to LogFile and
-// also to stdout, so capturing stdout into LogFile would double every line.
-// CrashLogPath only receives output that bypasses logging.Logger entirely —
-// uncaught runtime panics (written to real stderr) or failures before logging
-// starts.
+// ~/Library/Logs/Framelog/), NOT at config.LogFile (~/Photos/framelog.log),
+// which logging.Logger writes directly. CrashLogPath only receives output that
+// bypasses logging.Logger entirely — uncaught runtime panics (written to real
+// stderr), the error the daemon exits with, or failures before logging starts.
+// The daemon itself stops echoing log lines when its stdout is CrashLogPath, so
+// this does not depend on anything in the plist beyond these two paths.
 func GeneratePlist(execPath, homeDir string) ([]byte, error) {
 	data := plistData{
 		Label:        Label,

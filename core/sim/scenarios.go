@@ -560,6 +560,161 @@ var scenarios = []scenario{
 			return nil
 		},
 	},
+	{
+		id:              "interrupted-import",
+		title:           "The card is pulled out mid-copy",
+		story:           "The card comes out half-way through the second of three new photos, and a cut-off copy of the third is lying in inbox/. Then the card goes back in.",
+		needsFakeRclone: true,
+		run: func(s *sim, c *check) error {
+			if err := s.eject(); err != nil {
+				return err
+			}
+			before, err := db.PhotoCount(s.conn)
+			if err != nil {
+				return err
+			}
+			first := s.nextShot
+			for i := 0; i < 3; i++ {
+				if err := s.shoot("ARW"); err != nil {
+					return err
+				}
+			}
+			if err := os.WriteFile(s.pullMarker, nil, 0o644); err != nil {
+				return err
+			}
+			_, r, err := s.insert()
+			if err != nil {
+				return err
+			}
+			describeReport(c, r)
+			c.expect(!r.SafeToFormat, "a card that was pulled out must NOT be safe to format")
+			c.expect(strings.Contains(problemsText(r), "removed"), "problem should say the card was removed: %s", problemsText(r))
+			n, _ := db.PhotoCount(s.conn)
+			c.expect(n == before+1, "only the photo copied in full should be imported, got %d", n-before)
+
+			// What a killed copy or a power cut can leave behind.
+			third := fmt.Sprintf("100MSDCF/DSC%05d.ARW", first+2)
+			whole, err := os.ReadFile(filepath.Join(s.cardPath(), "DCIM", third))
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(s.inbox, third), whole[:len(whole)/2], 0o644); err != nil {
+				return err
+			}
+			time.Sleep(500 * time.Millisecond) // let the watcher notice the card is gone
+			c.note("card put back in, with half of %s in inbox/", filepath.Base(third))
+			p, r, err := s.insert()
+			if err != nil {
+				return err
+			}
+			describePreview(c, p)
+			describeReport(c, r)
+			c.expect(p != nil && len(p.New) == 2, "preview should find the 2 photos still missing")
+			c.expect(r.SafeToFormat, "should be safe once every photo is really there: %s", problemsText(r))
+			n, _ = db.PhotoCount(s.conn)
+			c.expect(n == before+3, "want exactly 3 more photos in the catalog, got %d", n-before)
+			c.expect(s.inboxLeftovers() == 0, "%d file(s) left in inbox/", s.inboxLeftovers())
+			return nil
+		},
+	},
+	{
+		id:    "catalog-snapshot",
+		title: "The catalog is backed up too",
+		story: "Every backup also saves a dated snapshot of the catalog. Then the snapshot folder is blocked: photos and the card verdict must not suffer.",
+		run: func(s *sim, c *check) error {
+			if err := s.eject(); err != nil {
+				return err
+			}
+			if err := s.shoot("ARW"); err != nil {
+				return err
+			}
+			if _, _, err := s.insert(); err != nil {
+				return err
+			}
+			// The card check after the import added a report; save that too.
+			if _, err := s.command("backup_now"); err != nil {
+				return err
+			}
+			snaps, err := s.catalogSnapshots()
+			if err != nil {
+				return err
+			}
+			c.expect(len(snaps) > 1 && len(snaps) <= backup.MaxCatalogSnapshots, "%d snapshots on the drive", len(snaps))
+			if len(snaps) == 0 {
+				return nil
+			}
+			newest := snaps[len(snaps)-1]
+			c.expect(db.CheckIntegrity(newest) == nil, "newest snapshot is damaged")
+			live, err := db.PhotoCount(s.conn)
+			if err != nil {
+				return err
+			}
+			saved, err := db.SnapshotPhotoCount(newest)
+			c.expect(err == nil && saved == live, "snapshot lists %d photos (%v), the catalog %d", saved, err, live)
+			c.note("%d snapshots; newest %s lists all %d photos", len(snaps), filepath.Base(newest), saved)
+
+			if _, err := s.command("backup_now"); err != nil {
+				return err
+			}
+			again, err := s.catalogSnapshots()
+			if err != nil {
+				return err
+			}
+			c.expect(len(again) == len(snaps) && again[len(again)-1] == newest, "an unchanged catalog was saved again")
+			c.note("nothing changed → no new snapshot")
+
+			// A plain file where the folder belongs: every snapshot fails.
+			dir := backup.CatalogDir(s.getBackupPath())
+			if err := os.Rename(dir, dir+"-aside"); err != nil {
+				return err
+			}
+			if err := os.WriteFile(dir, nil, 0o644); err != nil {
+				return err
+			}
+			if err := s.eject(); err != nil {
+				return err
+			}
+			if err := s.shoot("ARW"); err != nil {
+				return err
+			}
+			_, r, err := s.insert()
+			if err != nil {
+				return err
+			}
+			describeReport(c, r)
+			c.expect(r.SafeToFormat && r.FilesNew == 1, "a failed snapshot must not change the card verdict")
+			st, err := s.command("status")
+			if err != nil {
+				return err
+			}
+			b, _ := st["backup"].(map[string]any)
+			c.expect(b != nil && b["last_outcome"] == "ok" && b["pending"] == false,
+				"a failed snapshot must not make the photo backup look failed: %v", st["backup"])
+			log, err := os.ReadFile(filepath.Join(s.photos, "framelog.log"))
+			if err != nil {
+				return err
+			}
+			c.expect(strings.Contains(string(log), "catalog snapshot failed"), "the failure should be in the log")
+			c.note("snapshot folder blocked → photo backup still ok, card still safe, failure logged")
+
+			if err := os.Remove(dir); err != nil {
+				return err
+			}
+			if err := os.Rename(dir+"-aside", dir); err != nil {
+				return err
+			}
+			if _, err := s.command("backup_now"); err != nil {
+				return err
+			}
+			after, err := s.catalogSnapshots()
+			if err != nil {
+				return err
+			}
+			c.expect(len(after) > 0 && after[len(after)-1] != newest, "the next backup should save a snapshot again")
+			c.note("folder unblocked → next backup saved a new snapshot")
+			return nil
+		},
+	},
 }
 
 // IDs lists every scenario ID in run order.

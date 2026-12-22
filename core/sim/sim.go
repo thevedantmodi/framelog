@@ -99,7 +99,7 @@ type sim struct {
 
 	root, photos, inbox, originals, processed, reports string
 	volumes, ejected, backupDir, backupUnplugged       string
-	fullMarker, socket, socketDir                      string
+	fullMarker, pullMarker, socket, socketDir          string
 
 	tools    tools
 	conn     *sql.DB
@@ -184,6 +184,7 @@ func (s *sim) setup() error {
 	s.backupDir = filepath.Join(root, "BackupDrive")
 	s.backupUnplugged = filepath.Join(root, "BackupDrive-unplugged")
 	s.fullMarker = filepath.Join(root, "backup-drive-is-full")
+	s.pullMarker = filepath.Join(root, "pull-the-card-out")
 	for _, d := range []string{s.inbox, s.originals, s.processed, s.volumes, s.ejected, s.backupDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
@@ -202,7 +203,8 @@ func (s *sim) setup() error {
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return err
 	}
-	if s.tools, err = writeFakeTools(binDir, s.backupDir, s.fullMarker); err != nil {
+	if s.tools, err = writeFakeTools(binDir, s.backupDir, s.fullMarker,
+		s.pullMarker, s.mountedPath(), s.cardPath()); err != nil {
 		return err
 	}
 	if s.tools.git, err = exec.LookPath("git"); err != nil {
@@ -553,6 +555,11 @@ func (s *sim) inboxLeftovers() int {
 func (s *sim) duplicatesParked() int {
 	entries, _ := os.ReadDir(filepath.Join(s.inbox, config.DuplicatesDirName))
 	return len(entries)
+}
+
+// catalogSnapshots lists the catalog snapshots on the backup drive, oldest first.
+func (s *sim) catalogSnapshots() ([]string, error) {
+	return filepath.Glob(filepath.Join(backup.CatalogDir(s.getBackupPath()), "catalog-*.db"))
 }
 
 func problemsText(r db.CardReport) string { return strings.Join(r.Problems, " | ") }

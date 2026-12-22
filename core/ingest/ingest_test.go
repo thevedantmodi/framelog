@@ -1282,3 +1282,67 @@ func TestRunBackup_LogsDateOnlyMismatches(t *testing.T) {
 		t.Errorf("log missing date-only count:\n%s", joined)
 	}
 }
+
+// TestRunIngest_KilledRcloneIsNotOK: an rclone that reported only --immutable
+// conflicts and was then killed has not finished, so the backup must stay
+// pending. Only an rclone that exited by itself may be "ok, originals kept".
+func TestRunIngest_KilledRcloneIsNotOK(t *testing.T) {
+	p, inbox, _ := newPipeline(t, fakeExiftoolScript(testModel, testDate, testLat, testLon))
+	p.RclonePath = writeFakeBin(t, t.TempDir(), "rclone", `cat >&2 <<'EOF2'
+{"level":"error","msg":"Source and destination exist but do not match: immutable file modified","object":"edited.jpg"}
+EOF2
+kill -9 $$`)
+	p.BackupPath = t.TempDir()
+	writePhoto(t, inbox, "photo.raf")
+	if _, err := p.RunIngest(); err != nil {
+		t.Fatal(err)
+	}
+	last, err := db.LastBackupRun(p.DB)
+	if err != nil || last == nil || last.Outcome != db.BackupFailed {
+		t.Fatalf("LastBackupRun = %+v, %v, want failed", last, err)
+	}
+	if !p.BackupPending() {
+		t.Error("backup not pending after rclone was killed")
+	}
+}
+
+// TestSweepPartials_OnlyRemovesOwnFiles plants an unfinished copy among files
+// that merely look similar. Only the former may go.
+func TestSweepPartials_OnlyRemovesOwnFiles(t *testing.T) {
+	p, _, _ := newPipeline(t, fakeExiftoolScript(testModel, testDate, testLat, testLon))
+	day := filepath.Join(p.OriginalsPath, "2026", "11", "06")
+	if err := os.MkdirAll(day, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(day, config.PartialName("20261106_140311_f448c168.arw"))
+	keep := []string{
+		filepath.Join(day, "20261106_140311_f448c168.arw"),
+		filepath.Join(day, "20261106_140311_f448c168.arw.tmp"),
+		filepath.Join(day, config.PartialName("holiday.arw")),
+	}
+	for _, f := range append(keep, own) {
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A folder and a symlink with a matching name are not ours either.
+	dir := filepath.Join(day, config.PartialName("20261106_140311_00000001.arw"))
+	link := filepath.Join(day, config.PartialName("20261106_140311_00000002.arw"))
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(keep[0], link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.RunIngest(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(own); !os.IsNotExist(err) {
+		t.Errorf("unfinished copy still there (%v)", err)
+	}
+	for _, f := range append(keep, dir, link) {
+		if _, err := os.Lstat(f); err != nil {
+			t.Errorf("%s was removed", filepath.Base(f))
+		}
+	}
+}

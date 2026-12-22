@@ -62,7 +62,9 @@ Once installed, Framelog runs itself:
 5. **(Optional) Back up automatically.** If you've set a backup drive (see
    below), every import is copied there too. If a backup fails (drive full,
    unplugged, read-only), the panel says why, you get a notification, and
-   the next import retries it — or click **Retry Backup**.
+   the next import retries it — or click **Retry Backup**. Framelog's
+   catalog (the list of everything imported, and your card history) is saved
+   to the drive as well; see [Restoring the catalog](#restoring-the-catalog-from-your-backup-drive).
 6. **Know when the card is safe to format.** After every card import,
    Framelog re-reads every photo and video on the card and checks it
    byte-for-byte (SHA-256) against your library *and* your backup drive.
@@ -104,7 +106,7 @@ You generally don't need to open the app at all, but here's what's in the panel:
 | Sort exports | Move finished exports in `processed/` into folders by year and month. |
 | Pause / Resume | Stop all automatic imports and exports (e.g. before you unplug a drive). Nothing is lost; pending work runs once you resume. |
 | Settings → Recent cards | The last ten card checks, each with its receipt. |
-| Settings → Backup drive | Choose an external drive to copy `originals/` to after every import. |
+| Settings → Backup drive | Choose an external drive to copy `originals/` and Framelog's catalog to after every import. |
 | Settings → File types | Choose which camera file types are imported (all known types are on by default). Add your own extension with **Add type**. A type you switch off is skipped and noted on the receipt; it doesn't stop the card being "safe to format", because you chose it. |
 | Settings → Keep panel open | On: the panel floats above other windows until you click the menu bar icon or press Esc, and you can drag it anywhere. Off: it closes when you click elsewhere. |
 | Settings → Launch at Login | Whether the app opens automatically at login. |
@@ -159,6 +161,62 @@ huge photo library.
 
 ---
 
+## Restoring the catalog from your backup drive
+
+The catalog, `~/Photos/catalog.db`, is Framelog's list of every photo it has
+imported and every card it has checked. After each backup, Framelog saves a
+dated copy in the `catalog` folder on your backup drive, next to `originals`:
+
+```
+catalog-20261221T140311Z.db      ← saved 21 December 2026, 14:03:11 UTC
+```
+
+It keeps the newest 10, plus any older one that lists more photos than the
+newest does. If nothing changed since the last copy, it doesn't save another.
+
+If your Mac died, or the catalog was lost or damaged:
+
+1. **On a new Mac, bring the photos back first.** Use the same macOS account
+   name as before, because the catalog remembers where each photo is
+   (`/Users/<name>/Photos/originals/…`). Install Framelog, then copy the
+   `originals` folder from the backup drive into `~/Photos/`.
+2. **Stop Framelog.** Choose **Settings → Quit**, then stop the background
+   daemon too; quitting the app doesn't do that. In Terminal:
+
+   ```bash
+   /Applications/Framelog.app/Contents/MacOS/framelogd uninstall
+   pgrep framelogd
+   ```
+
+   This doesn't touch your photos. The second line must print nothing; if it
+   prints a number, wait a few seconds and run it again. Don't go on while
+   Framelog is running.
+3. **Move the old catalog out of the way,** together with `catalog.db-wal` and
+   `catalog.db-shm` if they are there. Those two hold unfinished changes for
+   the *old* catalog. Left beside a restored one, they can damage it.
+
+   ```bash
+   mkdir -p ~/Photos/old-catalog
+   mv ~/Photos/catalog.db* ~/Photos/old-catalog/
+   ```
+
+   "No matches found" just means there was no old catalog.
+4. **Copy the snapshot back** under the name `catalog.db`. Usually you want the
+   newest one. If the catalog had been emptied or damaged, pick one from before
+   that happened; a sudden drop in file size is a good clue.
+
+   ```bash
+   cp "/Volumes/<your drive>/catalog/catalog-20261221T140311Z.db" ~/Photos/catalog.db
+   ```
+5. **Start Framelog.** Open the app and click **Install core**. Check that the
+   number of photos looks right, then delete `~/Photos/old-catalog`.
+
+Photos imported after the snapshot was saved are still in `originals/`, but the
+restored catalog doesn't list them. If their card isn't formatted yet, insert it
+again: Framelog imports them again under the same file names and lists them.
+
+---
+
 ## Trying it without a card (for development)
 
 ```bash
@@ -167,9 +225,10 @@ cd core && make sim
 
 This runs the real pipeline against a generated Sony α7C II card in a
 throwaway folder — no SD card, reader, or photos needed — and walks through
-nine situations: a fresh card, re-inserting it, shooting more, the backup
+eleven situations: a fresh card, re-inserting it, shooting more, the backup
 drive unplugged, the backup drive full, a corrupted library file, an
-unknown file type, switching JPEG off, and the quick check guessing wrong.
+unknown file type, switching JPEG off, the quick check guessing wrong,
+another app rewriting a library photo, and the catalog being backed up.
 Each one prints what Framelog decided and whether that was right. Add `-v`
 (`make sim ARGS=-v`) to watch the log as it's written, `-real-rclone` to use
 your installed rclone, and `-keep` to keep the sandbox afterwards.
@@ -181,7 +240,8 @@ your installed rclone, and `-keep` to keep the sandbox afterwards.
 **"Framelog’s core stopped" won't go away.**
 Click **Settings → Open log** and look at the last few lines. Also check
 `~/Library/Logs/Framelog/crash.log` — if it has anything in it, that's the
-crash reason. Try **Restart core**; if that doesn't help, **Settings → Reinstall core**
+crash reason. Once the core is running again, that output moves to
+`crash.previous.log` in the same folder. Try **Restart core**; if that doesn't help, **Settings → Reinstall core**
 to reinstall the launchd job from scratch.
 
 **Nothing happens when I insert an SD card.**
@@ -279,7 +339,7 @@ framelogd (Go daemon)
 ├── XMP watcher          fsnotify on originals/; debounce → git commit → push (gated on AC power + Lightroom closed)
 │   └── DNG handling     exiftool -xmp -b extracts embedded XMP to .xmp sidecar
 ├── outgest watcher      fsnotify on processed/; debounce → organise into YYYY/MM/
-├── backup               rclone copy originals/ → configured backup path, after ingest
+├── backup               rclone copy originals/ → configured backup path, after ingest; then a dated catalog.db snapshot
 └── IPC server           Unix socket (v2 IPC): ingest_now / outgest_now / status / pause / resume / set_backup_path
 
 Framelog.app (Swift menu bar)

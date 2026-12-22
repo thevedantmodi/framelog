@@ -289,6 +289,25 @@ func TestVerify_EmptyCardIsSafe(t *testing.T) {
 	}
 }
 
+// A card pulled out before the check has no folders at all. It must not be
+// mistaken for an empty card, even with no backup configured.
+func TestVerify_RemovedCardIsNotSafe(t *testing.T) {
+	f := newFixture(t)
+	f.healthyCard()
+	if err := os.RemoveAll(f.card); err != nil {
+		t.Fatal(err)
+	}
+	for _, backup := range []string{f.backup, ""} {
+		r := f.verify(backup)
+		if r.SafeToFormat {
+			t.Errorf("backup %q: a removed card was reported safe to format", backup)
+		}
+		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "removed") {
+			t.Errorf("backup %q: problems = %v", backup, r.Problems)
+		}
+	}
+}
+
 func TestVerify_ExtraProblemsAreReportedButDoNotDecide(t *testing.T) {
 	f := newFixture(t)
 	f.healthyCard()

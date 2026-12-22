@@ -166,12 +166,16 @@ opening `report_path`.
 "Retry Backup" action). It shares ingest's running flag, so it returns
 `ingest_already_running` during an import and `ingest_paused` while paused.
 A completed attempt is `ok: true` whatever its outcome — the outcome is in
-`outcome` / `backup_error`, and is also recorded in `backup_runs`.
+`outcome` / `backup_error`, and is also recorded in `backup_runs`. It also saves a
+catalog snapshot (§13), whose own failure is only logged and never part of the reply.
 
 **Automatic backup retry:** after every ingest, the backup runs if anything
 was imported **or** a backup is pending (the last attempt failed, the drive
 was missing, or the destination changed since the last success) — a failed
-backup is retried by the next ingest instead of waiting for new photos.
+backup is retried by the next ingest instead of waiting for new photos. A backup is also
+pending when a photo was imported after the last successful backup started: a daemon
+killed before or during a backup records no `backup_runs` row, and this is how the restarted
+one knows the drive is behind.
 
 `set_backup_path` with an empty `"path"` disables backup. The core persists the
 value to `~/Library/Application Support/Framelog/framelog_config.json` and
@@ -314,6 +318,12 @@ automatically (`KeepAlive=true`). During that window `catalog.db` still exists f
 last run. Without the socket ping, the menu bar would silently show stale data as if
 everything were fine.
 
+While the socket is down the frontend reads `crash.log` (§8) and shows its reason: the
+first `panic:` or `fatal error:` line, or else the last line. Lines in the §7 log format,
+and anything before them, are ignored; versions up to 0.22.0 also wrote those there. The
+core moves a crash out of `crash.log` as soon as its socket answers, so the reason stays
+visible through a crash loop but is never shown for a later, unrelated stop.
+
 ## 5. Notification / freshness model
 
 No push channel. The frontend polls `status` on a 15-second timer and diffs
@@ -414,6 +424,12 @@ Card verification logs under `CORE` (the SD card watcher's prefix):
 followed by one `  problem: …` line per problem and `card report: <path>`.
 Backup failures log `[BACKUP] FAILED: <explanation> (N copied, M failed)` followed by up
 to 10 `  not backed up: <path>` lines.
+Catalog snapshots (§13) log one of `[BACKUP] catalog snapshot saved: <path> (N old removed)`,
+`[BACKUP] catalog unchanged since last snapshot: <path>` or
+`[BACKUP] WARN catalog snapshot failed (photo backup and earlier snapshots are not affected): <error>`.
+
+Lines go to `framelog.log` and are echoed to stdout, except when stdout is `crash.log`
+(under launchd), so they never mix with crash output.
 
 Frontend tails this file for the log viewer. No bare `print()` anywhere in the core.
 
@@ -434,6 +450,11 @@ Frontend tails this file for the log viewer. No bare `print()` anywhere in the c
 ├── catalog.db                ← SQLite WAL; core writes, frontend reads immutable
 └── framelog.log              ← structured log
 
+<backup path>/                ← the drive chosen in Settings
+├── originals/YYYY/MM/DD/     ← copy of the library (rclone, never overwritten)
+└── catalog/                  ← dated catalog snapshots (§13)
+    └── catalog-YYYYMMDDTHHMMSSZ.db
+
 ~/Library/LaunchAgents/
 └── com.framelog.core.plist   ← installed by `framelogd install` (FL-303)
 
@@ -441,8 +462,16 @@ Frontend tails this file for the log viewer. No bare `print()` anywhere in the c
 └── framelog.sock             ← v2 IPC socket (FL-302)
 
 ~/Library/Logs/Framelog/
-└── crash.log                 ← launchd stdout/stderr; empty in normal operation
+├── crash.log                 ← launchd stdout/stderr: the last crash; empty in normal operation
+└── crash.previous.log        ← earlier crashes, newest last, each under a "===" line with its time
 ```
+
+`crash.log` holds only what bypasses the logger: panics, runtime fatal errors, and the
+error the core exits with. The core moves that to `crash.previous.log` when it next starts
+successfully, or just before it exits with a newer reason. `crash.previous.log` is kept to
+about 1 MB by dropping the oldest crashes; the newest is always kept whole. Ordinary log
+lines found in `crash.log` (written by versions up to 0.22.0) are dropped, since
+`framelog.log` has them.
 
 ## 9. Resolved design decisions
 
@@ -464,6 +493,21 @@ Frontend tails this file for the log viewer. No bare `print()` anywhere in the c
   then hashed both copies in full, and `--immutable` kept it from correcting the time, so
   every backup re-read the whole library. Dates within 1 s now count as equal; a rewrite
   moves the date further than that and is still detected.
+- **Files appear under their real name only when complete.** Ingest writes each library file
+  as `.framelog-partial-<name>.tmp` in the destination folder, syncs it, renames it, and
+  syncs the folder before the inbox source is deleted. After a crash, the first ingest or
+  backup of the new process deletes leftovers in `originals/`, but only regular files whose
+  whole name has that exact shape (`config.IsPartialName`). Backups exclude the pattern.
+- **Every rclone copy passes `--inplace=false`**, so rclone writes `<name>.<hash>.partial`
+  and renames it, whatever `RCLONE_INPLACE` says. With `--immutable`, a truncated file under
+  its real name on the backup could never be corrected. rclone before 1.63 can't do this
+  and rejects the flag; the error shown is "rclone is too old — run: brew upgrade rclone".
+  A leftover `.partial` is reused and renamed when that file is next copied.
+- **A cut-off file in `inbox/` is replaced from the card.** Before copying, a file in
+  `inbox/` that is shorter than the card's file of the same path, and matches it byte for
+  byte as far as it goes, is removed and copied again. Any other file of that name is a
+  different photo: it is kept and imported, and the card is not safe to format until its
+  own file has been imported too.
 - **`outgestwatcher` watches only the top-level `processed/` directory**, never
   subdirectories. `YYYY/MM/` folders created by a prior outgest run must not trigger a
   re-scan of already-organised files.
@@ -539,8 +583,10 @@ user configured two copies, only one is provable) · `incomplete` (blocks).
 
 **Verdict.** `safe_to_format` is true iff every media file is `verified`, there are no
 `unhandled` files, and `backup_state` is `verified` or `not_configured`. A card with no
-media is safe. Copy errors from the card run are listed in `problems` as context but do
-not decide the verdict — the per-file check does.
+media is safe. A card with neither `DCIM/` nor the clip directory at check time was pulled
+out, not empty: it is never safe, and the problem says to insert it again. Copy errors
+from the card run are listed in `problems` as context but do not decide the verdict — the
+per-file check does.
 
 **Receipt.** `~/Photos/reports/YYYYMMDD_HHMMSS_<volume>.txt` (local time; never
 overwritten — a same-second re-check gets `-2`): verdict, card identity, counts, types,
@@ -591,3 +637,29 @@ Every known type defaults to on so nothing becomes `ignored` without the user ch
 `.xml`, `.xmp` and `.png` can never be imported. Turning a type off does not affect
 outgest: exports of every known type are still filed.
 
+## 13. Catalog snapshots on the backup drive
+
+After every photo backup in which rclone ran against a mounted drive (outcome `ok` or
+`failed`; after an import or from `backup_now`), the core saves a snapshot of `catalog.db`
+as `<backup>/catalog/catalog-YYYYMMDDTHHMMSSZ.db` (UTC; no colons, for exFAT).
+
+- **Consistent:** made with `VACUUM INTO` over its own read-only connection, so it includes
+  rows still in the write-ahead log and never blocks `status`. It is a single self-contained
+  file with no `-wal` or `-shm`.
+- **Never half-written:** made on the local disk, passed through `PRAGMA integrity_check`,
+  copied to `catalog-incomplete.partial` on the drive, flushed, read back and compared by
+  SHA-256, and only then renamed. An interrupted run leaves at most the `.partial` file,
+  which the next run replaces.
+- **Skipped when unchanged:** if the newest snapshot is intact and has the same content
+  (ignoring `backup_runs`, which gains a row on every backup), no new one is saved.
+- **The newest 10 are kept** (`backup.MaxCatalogSnapshots`). Older ones are deleted only
+  after the new one is in place, and only regular files with exactly the name above. An old
+  snapshot is kept beyond the limit if it lists **more** photos than the new one, or cannot
+  be read: Framelog never removes photos from the catalog, so a smaller catalog means it was
+  emptied or damaged, and no number of later backups may push out the good copy.
+- **Never affects photos:** a failed snapshot is only logged (§7). It does not change the
+  backup's outcome or `pending`, and card verification does not look at it. The next backup
+  tries again. There is no `status` field for it.
+
+The card check runs after the backup, so an import's own card report is in the *next*
+snapshot, not the one saved by that import.
