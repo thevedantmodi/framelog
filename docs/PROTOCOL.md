@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS backup_runs (
     files_copied  INTEGER,
     files_failed  INTEGER,  -- distinct files rclone reported errors for (not counting files_kept)
     files_kept    INTEGER,  -- library files changed since backed up; backup kept the earlier version
-    error         TEXT      -- human-readable explanation, "" on success
+    error         TEXT,     -- human-readable explanation, "" on success
+    catalog_error TEXT      -- why the catalog snapshot after it failed (§13); "" = saved, NULL = not tried
 );
 ```
 
@@ -211,7 +212,7 @@ Pause state is in-memory only — it resets to unpaused on every daemon restart
               "current_file": "DSC00120.ARW", "started_at": "2026-11-07T18:03:11Z"},
  "backup": {"path": "/Volumes/MyBackupDrive", "pending": false, "last_outcome": "ok", "last_error": "",
             "last_run_at": "2026-11-07T18:01:40Z", "last_success_at": "2026-11-07T18:01:40Z",
-            "files_copied": 412, "files_failed": 0, "files_kept": 0},
+            "files_copied": 412, "files_failed": 0, "files_kept": 0, "catalog_error": ""},
  "last_card": {"id": 12, "volume_name": "Untitled", "volume_uuid": "0E1D2C3B-…",
                "started_at": "2026-11-07T17:58:02Z", "finished_at": "2026-11-07T18:09:30Z",
                "safe_to_format": true, "files_total": 412, "bytes_total": 23400000000,
@@ -223,7 +224,7 @@ Pause state is in-memory only — it resets to unpaused on every daemon restart
                "report_path": "/Users/me/Photos/reports/20261107_175802_Untitled.txt"}}
 {"protocol_version": 1, "ok": true, "card": { …same shape as last_card… }}
 {"protocol_version": 1, "ok": true, "outcome": "failed", "files_copied": 10,
- "files_failed": 2, "files_kept": 0, "backup_error": "Backup drive is full"}
+ "files_failed": 2, "files_kept": 0, "backup_error": "Backup drive is full", "catalog_error": ""}
 {"protocol_version": 1, "ok": true}
 {"protocol_version": 1, "ok": true, "paused": true}
 {"protocol_version": 1, "ok": false, "error": "ingest_already_running"}
@@ -280,6 +281,10 @@ which is what an older daemon sends):
   a warning, not a failure, and does not make the backup pending. The panel's settings show
   "N library files were changed by another app — the backup kept the originals";
   `framelog.log` lists them (`changed in library: <path>`).
+  `catalog_error` (absent from older daemons = "") is a plain sentence saying why the most
+  recent catalog snapshot (§13) tried on the current `path` failed, `""` if it was saved.
+  Attempts that never got to a snapshot, such as `drive_missing`, don't clear it. A warning
+  only: it changes neither `last_outcome` nor `pending`. `backup_now` returns it too.
 - `last_card` — the newest `card_reports` row. Absent until the first card has been
   verified. `problems` is always an array. `files_reused` (absent from older daemons = 0)
   is how many verified files were confirmed by size and fingerprint instead of re-read;
@@ -311,7 +316,8 @@ to the socket path — returns in microseconds) with the **DB snapshot**:
 
 With the core up, more pressing states replace "Ready for a card", in this order: a run in
 progress, paused, a new card's preview, the last card's verdict (while the card is still
-inserted; otherwise 10 minutes if safe, 24 hours if not), a failed or overdue backup.
+inserted; otherwise 10 minutes if safe, 24 hours if not), a failed or overdue backup, a
+failed catalog snapshot (only while the backup drive is connected).
 
 "Core stopped" is the key distinction: when `framelogd` crashes, launchd restarts it
 automatically (`KeepAlive=true`). During that window `catalog.db` still exists from the
@@ -337,6 +343,7 @@ values present on the app's first poll seed the comparison and never notify):
   with the first problem.
 - `backup.last_run_at` changed and `backup.last_outcome == "failed"` → "Backup failed"
   with `last_error`.
+- `backup.catalog_error` went from empty to not empty → "Catalog not backed up".
 
 **Do not change the 15-second idle poll interval** without also updating this document and
 verifying the UNUserNotificationCenter throttling does not suppress rapid successive
@@ -657,9 +664,9 @@ as `<backup>/catalog/catalog-YYYYMMDDTHHMMSSZ.db` (UTC; no colons, for exFAT).
   snapshot is kept beyond the limit if it lists **more** photos than the new one, or cannot
   be read: Framelog never removes photos from the catalog, so a smaller catalog means it was
   emptied or damaged, and no number of later backups may push out the good copy.
-- **Never affects photos:** a failed snapshot is only logged (§7). It does not change the
-  backup's outcome or `pending`, and card verification does not look at it. The next backup
-  tries again. There is no `status` field for it.
+- **Never affects photos:** a failed snapshot is logged (§7) and shown as a warning
+  (`backup.catalog_error`, §3). It does not change the backup's outcome or `pending`, and
+  card verification does not look at it. The next backup tries again.
 
 The card check runs after the backup, so an import's own card report is in the *next*
 snapshot, not the one saved by that import.

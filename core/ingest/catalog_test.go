@@ -1,9 +1,11 @@
 package ingest
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/thevedantmodi/framelog/core/backup"
@@ -82,6 +84,10 @@ func TestCatalogSnapshot_FailureLeavesPhotoBackupOK(t *testing.T) {
 	if p.BackupPending() {
 		t.Error("a failed catalog snapshot must not make the backup pending")
 	}
+	const want = "It couldn't be saved to the backup drive"
+	if msg, err := db.LastCatalogError(p.DB, p.BackupPath); err != nil || msg != want {
+		t.Errorf("LastCatalogError = %q, %v; want %q", msg, err, want)
+	}
 	if log := strings.Join(readLines(t, logPath), "\n"); !strings.Contains(log, "[BACKUP] WARN catalog snapshot failed") {
 		t.Errorf("failure not logged:\n%s", log)
 	}
@@ -90,6 +96,56 @@ func TestCatalogSnapshot_FailureLeavesPhotoBackupOK(t *testing.T) {
 	}
 	if n := countLines(t, counter); n != 1 {
 		t.Errorf("rclone calls = %d, want 1 (no retry loop)", n)
+	}
+
+	// backup_now reports it, unplugging the drive doesn't hide it, and the
+	// next snapshot that works clears it.
+	if run, err := p.RunBackup(); err != nil || run.Outcome != db.BackupOK || run.CatalogError != want {
+		t.Errorf("RunBackup = %+v, %v; want ok with a catalog error", run, err)
+	}
+	drive := p.BackupPath
+	if err := os.Rename(drive, drive+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	if run, err := p.RunBackup(); err != nil || run.Outcome != db.BackupDriveMissing {
+		t.Fatalf("RunBackup = %+v, %v; want drive_missing", run, err)
+	}
+	if msg, _ := db.LastCatalogError(p.DB, drive); msg != want {
+		t.Errorf("after unplugging: %q, want the warning kept", msg)
+	}
+	if err := os.Rename(drive+"-away", drive); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(backup.CatalogDir(drive)); err != nil {
+		t.Fatal(err)
+	}
+	if run, err := p.RunBackup(); err != nil || run.CatalogError != "" {
+		t.Errorf("RunBackup = %+v, %v; want no catalog error", run, err)
+	}
+	if msg, _ := db.LastCatalogError(p.DB, drive); msg != "" {
+		t.Errorf("after a good snapshot: %q, want no warning", msg)
+	}
+}
+
+func TestExplainCatalogError(t *testing.T) {
+	wrap := func(err error) error { return &os.PathError{Op: "write", Path: "/Volumes/Nate/x", Err: err} }
+	for _, tc := range []struct {
+		err     error
+		mounted bool
+		want    string
+	}{
+		{wrap(syscall.ENOSPC), true, "Backup drive is full"},
+		{wrap(syscall.EACCES), true, "Backup drive doesn't allow writing"},
+		{wrap(syscall.EROFS), true, "Backup drive doesn't allow writing"},
+		{wrap(syscall.EIO), false, "Backup drive was disconnected"},
+		{wrap(syscall.EIO), true, "It couldn't be saved to the backup drive"},
+		// This Mac's disk being full must not be blamed on the drive.
+		{fmt.Errorf("%w: %w", backup.ErrCatalogUnreadable, wrap(syscall.ENOSPC)), true,
+			"The catalog on this Mac couldn't be copied"},
+	} {
+		if got := explainCatalogError(tc.err, tc.mounted); got != tc.want {
+			t.Errorf("explainCatalogError(%v, %v) = %q, want %q", tc.err, tc.mounted, got, tc.want)
+		}
 	}
 }
 

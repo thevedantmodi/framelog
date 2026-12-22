@@ -9,7 +9,8 @@ import SwiftUI
 //
 //   -FramelogDemo YES            the whole run, on a loop
 //   -FramelogDemoState safe      hold one state: ready, found, working, safe,
-//                                unplugged, problems, paused, stopped, new
+//                                unplugged, problems, paused, stopped, new,
+//                                catalog (its backup failed)
 //   -FramelogDemoWindow YES      also show the panel in a normal window
 //   -FramelogDemoPage receipt    page that window opens on: cards, receipt,
 //                                settings, types
@@ -66,7 +67,7 @@ private nonisolated func demoHistory() -> [[String: Any]] {
                 "1 library copy does not match the card byte-for-byte (corrupt copy)",
                 "1 file is missing from the backup drive",
             ], bad: 2)
-    case "ready", "new": latest = demoCard(id: 9, safe: true, backup: "verified", finished: now - 90_000)
+    case "ready", "new", "catalog": latest = demoCard(id: 9, safe: true, backup: "verified", finished: now - 90_000)
     default: latest = demoCard(id: 9, safe: true, backup: "verified", finished: now - 30)
     }
     return [
@@ -114,7 +115,9 @@ nonisolated func demoStatus(now: Date = Date()) -> [String: Any]? {
         "paused": demoState == "paused", "backup_configured": true,
         "backup_drive_mounted": demoState != "unplugged",
         "capabilities": ["backup": true],
-        "backup": ["path": "/Volumes/Nate", "pending": demoState == "unplugged", "last_outcome": "ok"],
+        "backup": ["path": "/Volumes/Nate", "pending": demoState == "unplugged", "last_outcome": "ok",
+            "catalog_error": demoState == "catalog" ? "Backup drive is full" : "",
+        ],
         "activity": activity,
         "file_types": [
             ("Sony RAW", ".arw", true), ("Sony HEIF", ".hif", true), ("Canon RAW", ".cr3", true),

@@ -654,8 +654,8 @@ const maxLoggedBackupFailures = 10
 // backup_runs so the status command and menu bar can report the outcome.
 // expected is how many files it should copy, for live progress; 0 = unknown.
 // Caller holds the running flag.
-func (p *Pipeline) runBackup(backupPath string, expected int) db.BackupRun {
-	run := db.BackupRun{
+func (p *Pipeline) runBackup(backupPath string, expected int) (run db.BackupRun) {
+	run = db.BackupRun{
 		StartedAt:   time.Now().UTC().Format(time.RFC3339),
 		Destination: backupPath,
 	}
@@ -668,7 +668,10 @@ func (p *Pipeline) runBackup(backupPath string, expected int) db.BackupRun {
 		// one photo that never copies must not leave the catalog without a
 		// backup. Last, so the snapshot includes the row above.
 		if run.Outcome == db.BackupOK || run.Outcome == db.BackupFailed {
-			p.snapshotCatalog(backupPath)
+			run.CatalogError = p.snapshotCatalog(backupPath)
+			if err := db.SetCatalogError(p.DB, run.CatalogError); err != nil {
+				p.Logger.Log(logging.PrefixBackup, fmt.Sprintf("WARN could not record catalog snapshot: %v", err))
+			}
 		}
 	}()
 

@@ -115,6 +115,13 @@ func makeHero(_ s: PanelInput, now: Date = Date()) -> Hero {
                 ? b.lastError : "Some photos aren’t on \(s.driveName) yet",
             action: .retryBackup)
     }
+    // Only with the drive connected: until then Retry can't help, and the
+    // drive row already says it's missing.
+    if let b = s.backup, s.backupConfigured, s.backupMounted, !b.catalogError.isEmpty {
+        return Hero(
+            kind: .attention, title: "Catalog isn’t backed up", subtitle: b.catalogError,
+            action: .retryBackup)
+    }
     return Hero(kind: .ready, title: "Ready for a card", subtitle: librarySubtitle(s, now: now))
 }
 

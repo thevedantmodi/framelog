@@ -350,6 +350,11 @@ func (r *reportProvider) Backup() (ipc.BackupSummary, error) {
 		sum.FilesFailed = last.FilesFailed
 		sum.FilesKept = last.FilesKept
 	}
+	if sum.Path != "" {
+		if sum.CatalogError, err = db.LastCatalogError(r.dbConn, sum.Path); err != nil {
+			return sum, err
+		}
+	}
 	sum.LastSuccessAt, err = db.LastSuccessfulBackupAt(r.dbConn)
 	return sum, err
 }

@@ -695,7 +695,8 @@ var scenarios = []scenario{
 				return err
 			}
 			c.expect(strings.Contains(string(log), "catalog snapshot failed"), "the failure should be in the log")
-			c.note("snapshot folder blocked → photo backup still ok, card still safe, failure logged")
+			c.expect(b["catalog_error"] != "", "status should carry the catalog warning")
+			c.note("snapshot folder blocked → photo backup still ok, card still safe; menu bar warns: %v", b["catalog_error"])
 
 			if err := os.Remove(dir); err != nil {
 				return err
@@ -706,6 +707,11 @@ var scenarios = []scenario{
 			if _, err := s.command("backup_now"); err != nil {
 				return err
 			}
+			if st, err = s.command("status"); err != nil {
+				return err
+			}
+			b, _ = st["backup"].(map[string]any)
+			c.expect(b != nil && b["catalog_error"] == "", "the warning should be gone: %v", st["backup"])
 			after, err := s.catalogSnapshots()
 			if err != nil {
 				return err

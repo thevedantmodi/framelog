@@ -29,6 +29,10 @@ const (
 // else in the folder is ever deleted.
 var catalogNameRE = regexp.MustCompile(`^catalog-\d{8}T\d{6}Z\.db$`)
 
+// ErrCatalogUnreadable marks a failure on this Mac, before the drive was
+// touched: the catalog could not be read, or not copied to a temporary file.
+var ErrCatalogUnreadable = errors.New("reading the catalog")
+
 // copyToDrive is a var so tests can interrupt the write to the drive.
 var copyToDrive = copyAndSync
 
@@ -63,12 +67,12 @@ func SnapshotCatalog(catalogPath, backupPath string, now time.Time) (CatalogResu
 
 	tmpDir, err := os.MkdirTemp("", "framelog-catalog-")
 	if err != nil {
-		return CatalogResult{}, err
+		return CatalogResult{}, fmt.Errorf("%w: %w", ErrCatalogUnreadable, err)
 	}
 	defer os.RemoveAll(tmpDir)
 	local := filepath.Join(tmpDir, "catalog.db")
 	if err := db.Snapshot(catalogPath, local); err != nil {
-		return CatalogResult{}, fmt.Errorf("reading the catalog: %w", err)
+		return CatalogResult{}, fmt.Errorf("%w: %w", ErrCatalogUnreadable, err)
 	}
 
 	// Mkdir, not MkdirAll: if the drive vanished since the check above, this

@@ -518,6 +518,9 @@ func (r *simReports) Backup() (ipc.BackupSummary, error) {
 	}
 	sum.LastOutcome, sum.LastError, sum.LastRunAt = last.Outcome, last.Error, last.FinishedAt
 	sum.FilesCopied, sum.FilesFailed, sum.FilesKept = last.FilesCopied, last.FilesFailed, last.FilesKept
+	if sum.CatalogError, err = db.LastCatalogError(r.s.conn, sum.Path); err != nil {
+		return sum, err
+	}
 	sum.LastSuccessAt, err = db.LastSuccessfulBackupAt(r.s.conn)
 	return sum, err
 }
