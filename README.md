@@ -2,7 +2,7 @@
 
 # Framelog
 
-**Know when your SD card is safe to format.**
+**Keeps your photos organized, so you can keep shooting.**
 
 Framelog lives in your Mac's menu bar. Insert a card and it imports your new
 photos and videos, organizes them cleanly, backs them up to a drive you choose,
