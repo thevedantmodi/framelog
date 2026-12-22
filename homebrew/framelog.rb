@@ -17,8 +17,8 @@ cask "framelog" do
   app "Framelog.app"
 
   caveats <<~EOS
-    Open Framelog from Applications, then click its menu bar icon and
-    "Install core" to start the background daemon.
+    xattr -dr com.apple.quarantine /Applications/Framelog.app
+    open /Applications/Framelog.app
   EOS
 
   zap trash: [
