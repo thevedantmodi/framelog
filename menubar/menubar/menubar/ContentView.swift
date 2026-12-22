@@ -19,7 +19,9 @@ enum PanelPage: Equatable {
     }
 }
 
-let panelSize = CGSize(width: 320, height: 580)
+// Tall enough for the main screen with a message above the buttons, so
+// nothing moves or shrinks when one appears.
+let panelSize = CGSize(width: 320, height: 610)
 
 struct ContentView: View {
     @EnvironmentObject var status: FramelogStatus
@@ -92,7 +94,7 @@ struct HomePage: View {
                 Text(hero.title)
                     .font(.system(size: 21, weight: .semibold))
                     .lineLimit(2)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text(hero.subtitle)
                     .font(.system(size: 13.5))
@@ -111,8 +113,8 @@ struct HomePage: View {
                 if !rows.isEmpty { RowBox { ForEach(rows) { row($0) } } }
             }
 
-            Spacer(minLength: 0)
             footer(hero)
+                .frame(maxHeight: .infinity, alignment: .bottom)
         }
     }
 
