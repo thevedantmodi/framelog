@@ -7,5 +7,5 @@ import (
 	"time"
 )
 
-// changeTime falls back to the modification time where ctime isn't exposed.
-func changeTime(fi os.FileInfo) time.Time { return fi.ModTime() }
+// ChangeTime falls back to the modification time where ctime isn't exposed.
+func ChangeTime(fi os.FileInfo) time.Time { return fi.ModTime() }

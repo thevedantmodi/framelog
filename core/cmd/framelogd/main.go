@@ -37,6 +37,7 @@ import (
 	"github.com/thevedantmodi/framelog/core/ingest"
 	"github.com/thevedantmodi/framelog/core/ipc"
 	"github.com/thevedantmodi/framelog/core/launchd"
+	"github.com/thevedantmodi/framelog/core/librarycheck"
 	"github.com/thevedantmodi/framelog/core/logging"
 	"github.com/thevedantmodi/framelog/core/outgest"
 	"github.com/thevedantmodi/framelog/core/outgestwatcher"
@@ -280,6 +281,7 @@ type runConfig struct {
 	xmpW            *xmpwatcher.Watcher // nil when XMP sync is off
 	outgestW        *outgestwatcher.Watcher
 	sdcardW         *sdcard.Watcher // nil when diskutil not found
+	checker         *librarycheck.Checker // nil in tests that don't need it
 	crash           *crashlog.Log   // nil unless launchd captures our output
 }
 
@@ -626,8 +628,29 @@ func mainRun() error {
 		// Assigned only when non-nil: a typed-nil *Watcher in the interface
 		// would pass the handler's nil check and panic on use.
 		ipcServer.Card = sdcardW
+		ipcServer.Ejector = sdcardW
 		reports.preview = sdcardW.CurrentPreview
 	}
+
+	// --- Library check ---
+	checker := &librarycheck.Checker{
+		DB:            dbConn,
+		Logger:        logger,
+		OriginalsPath: config.Originals,
+		BackupPath:    cs.backupPath,
+		Paused:        ingestPipeline.Paused,
+		// A card run copies and verifies without ingest's running flag, and
+		// ingest runs without the tracker for a moment.
+		Busy: func() bool {
+			return tracker.Snapshot().Phase != activity.PhaseIdle || ingestPipeline.IngestRunning()
+		},
+		OnACPower: func() bool {
+			ac, err := gitops.IsOnACPower(pmsetPath)
+			return ac || err != nil
+		},
+	}
+	ipcServer.Library = checker
+	ipcServer.Repair = ingestPipeline
 
 	rc := &runConfig{
 		dbConn:          dbConn,
@@ -638,6 +661,7 @@ func mainRun() error {
 		xmpW:            xmpW,
 		outgestW:        outgestW,
 		sdcardW:         sdcardW,
+		checker:         checker,
 		crash:           crash,
 	}
 
@@ -708,6 +732,10 @@ func run(rc *runConfig, stop <-chan struct{}) error {
 
 	if rc.sdcardW != nil {
 		go rc.sdcardW.Run(stop)
+	}
+
+	if rc.checker != nil {
+		go rc.checker.Run(stop)
 	}
 
 	// A watcher returning before stop is closed means auto-commit or

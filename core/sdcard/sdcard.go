@@ -793,6 +793,37 @@ func (w *Watcher) save(rep *cardverify.Report) (db.CardReport, error) {
 	return sum, nil
 }
 
+// ErrEjectFailed is returned by Eject when macOS refuses, usually because
+// another app still has a file on the card open.
+var ErrEjectFailed = errors.New("eject_failed")
+
+// Eject unmounts the camera card called volume so it can be pulled out. It
+// refuses while the card is being copied or checked, and anything that is not a
+// removable camera card, so it can never eject the backup drive.
+func (w *Watcher) Eject(volume string) error {
+	if !w.cardMu.TryLock() {
+		return ErrCardBusy
+	}
+	defer w.cardMu.Unlock()
+	if volume == "" || volume != filepath.Base(volume) || strings.HasPrefix(volume, ".") {
+		return ErrNoCard
+	}
+	volPath := filepath.Join(w.VolumesRoot, volume)
+	if !IsCameraCard(volPath) {
+		return ErrNoCard
+	}
+	if removable, err := IsRemovableMedia(w.DiskutilPath, volPath); err != nil || !removable {
+		return ErrNoCard
+	}
+	if out, err := exec.Command(w.DiskutilPath, "eject", volPath).CombinedOutput(); err != nil {
+		w.Logger.Log(logging.PrefixCore, fmt.Sprintf("could not eject %s: %v: %s", volPath, err, strings.TrimSpace(string(out))))
+		return ErrEjectFailed
+	}
+	w.clearPreview(volume)
+	w.Logger.Log(logging.PrefixCore, "ejected "+volPath)
+	return nil
+}
+
 // VerifyMounted re-checks the currently mounted camera card without copying
 // or importing anything — the "Check inserted card" action. Use it after
 // plugging the backup drive back in, or right before formatting, to get a

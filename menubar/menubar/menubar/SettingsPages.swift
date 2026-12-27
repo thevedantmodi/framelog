@@ -4,6 +4,7 @@ struct SettingsPage: View {
     @EnvironmentObject var status: FramelogStatus
     var go: (PanelPage) -> Void
     @AppStorage(keepPanelOpenKey) private var keepPanelOpen = true
+    @AppStorage(checkForUpdatesKey) private var checkForUpdates = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -16,12 +17,22 @@ struct SettingsPage: View {
                             .foregroundStyle(Color.panelWarn)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if let version = status.panel.updateVersion {
+                        RowBox {
+                            LinkRow(label: "Framelog \(version) is out", value: "Update") { status.showUpdate() }
+                        }
+                    }
                     RowBox {
                         LinkRow(label: "Recent cards") { go(.cards(back: .settings)) }
                         LinkRow(
                             label: "Backup drive",
                             value: status.panel.backupConfigured ? status.panel.driveName : "Not set up"
                         ) { status.chooseAndSetBackupDrive() }
+                        if let check = status.panel.libraryCheck {
+                            LinkRow(label: "Library check", value: libraryCheckValue(check)) {
+                                go(.libraryCheck(back: .settings))
+                            }
+                        }
                         if !status.fileTypes.isEmpty {
                             LinkRow(
                                 label: "File types",
@@ -38,6 +49,10 @@ struct SettingsPage: View {
                         Toggle("Keep panel open", isOn: $keepPanelOpen)
                             .toggleStyle(PanelSwitchStyle())
                             .tooltip("Stays on top until you click the menu bar icon or press Esc")
+                        Toggle("Tell me about updates", isOn: $checkForUpdates)
+                            .toggleStyle(PanelSwitchStyle())
+                            .tooltip("Asks GitHub once a day which version is the newest")
+                            .onChange(of: checkForUpdates) { status.checkForUpdate() }
                         LinkRow(label: "Remove photos") { status.choosePhotosToRemove() }
                             .disabled(!status.panel.coreReachable || status.isRemoving)
                         LinkRow(label: "Git remote", value: status.hasGitRemote ? "Set" : "Not set") {

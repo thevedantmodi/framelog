@@ -167,6 +167,15 @@ CREATE TABLE IF NOT EXISTS backup_runs (
     files_copied  INTEGER,
     files_failed  INTEGER,
     error         TEXT
+);
+
+CREATE TABLE IF NOT EXISTS copy_checks (
+    hash        TEXT,
+    place       TEXT,
+    checked_at  TEXT,
+    state       TEXT,
+    due         INTEGER DEFAULT 0,
+    PRIMARY KEY (hash, place)
 );`
 	if _, err := db.Exec(schema); err != nil {
 		return err
@@ -647,6 +656,12 @@ RETURNING hash, COALESCE(original_filename, ''), imported_path, camera_model, CO
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	// Were it imported again, an old result would be about a file that is gone.
+	for _, p := range out {
+		if _, err := tx.Exec("DELETE FROM copy_checks WHERE hash = ?", p.Hash); err != nil {
 			return nil, err
 		}
 	}

@@ -26,7 +26,9 @@ core/         Go module (github.com/thevedantmodi/framelog/core)
   gitops/           git CLI wrapper; pmset AC-power check
   hasher/           SHA-256
   ingest/           RunIngest; concurrency guard (TryAcquire/Release);
-                    remove.go moves photos to the Trash
+                    remove.go moves photos to the Trash; repair.go replaces
+                    damaged copies
+  librarycheck/     background re-read of the library and backup (bit rot)
   ipc/              Unix socket server; one JSON command per connection
   launchd/          plist generation; Install/Uninstall
   logging/          structured logger (PREFIX, fsync on every write)
@@ -45,6 +47,7 @@ menubar/      Xcode project; Swift menu bar app
   PanelController.swift  menu bar icon + floating panel (not MenuBarExtra:
                       that always closes on a click elsewhere)
   LibraryCount.swift, Removal.swift   photo count; Remove photos
+  LibraryCheck.swift, UpdateCheck.swift   library check page; update notice
   ContentView, CardPages, SettingsPages, DialView, PanelStyle   the drawing
   DemoStatus.swift    Debug-only fake core: -FramelogDemo YES
                       [-FramelogDemoState safe] [-FramelogDemoWindow YES]
@@ -220,11 +223,17 @@ than `t.TempDir()` (which produces long paths under the test cache). See
   the inbox source (the clip's XML before the clip, so a crash can't orphan it).
   Leftovers are deleted only if `config.IsPartialName` accepts the whole name.
 - `ingest.RemovePhotos` (`remove.go`) is the only thing that takes photos out of
-  the library, and the only thing that touches the backup's photos. It moves them to
+  the library. Only it and `ingest.RepairPhotos` touch the backup's photos. It moves them to
   the Trash with macOS's `trash`, never deletes. The order is fixed: backup copy,
   catalog row, library file. It judges success by whether the file is gone, not by
   exit codes, and re-checks that the drive is still mounted, because every file on
   an unplugged drive looks gone. See PROTOCOL.md §14.
+- The library check calls a wrong file "damaged" only if nothing has touched it
+  (mtime, and ctime in the library) since it was last checked or imported. Apps that rewrite library JPGs are normal, and
+  repairing those would undo the user's edits. It doesn't read the backup drive
+  unasked until it has been connected for 30 minutes, because an open file stops
+  macOS from ejecting it. `RepairPhotos` renames the damaged file aside before
+  the good one takes its name, and trashes it last. See PROTOCOL.md §15.
 - `rclonerun.Run` always passes `--inplace=false`, which rclone before 1.63
   rejects. Deliberate: a killed in-place copy leaves a truncated file under its
   real name, and on the backup `--immutable` would then keep it forever.

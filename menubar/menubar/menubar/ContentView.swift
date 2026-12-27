@@ -7,13 +7,14 @@ enum PanelPage: Equatable {
     case home, settings, fileTypes
     indirect case cards(back: PanelPage)
     indirect case receipt(CardInfo, back: PanelPage)
+    indirect case libraryCheck(back: PanelPage)
 
     // How deep the page is, so moving in slides left and back slides right.
     var depth: Int {
         switch self {
         case .home: return 0
         case .settings: return 1
-        case .cards(let back), .receipt(_, let back): return back.depth + 1
+        case .cards(let back), .receipt(_, let back), .libraryCheck(let back): return back.depth + 1
         case .fileTypes: return 2
         }
     }
@@ -40,6 +41,8 @@ struct ContentView: View {
                 ReceiptPage(card: card) { go(back) }.transition(slide)
             case .settings:
                 SettingsPage(go: go).transition(slide)
+            case .libraryCheck(let back):
+                LibraryCheckPage { go(back) }.transition(slide)
             case .fileTypes:
                 FileTypesPage { go(.settings) }.transition(slide)
             }
@@ -164,6 +167,7 @@ struct HomePage: View {
             case .lastReceipt: openLastReceipt()
             case .settings: go(.settings)
             case .backupFolder: status.openBackupFolder()
+            case .update: status.showUpdate()
             case .chooseDrive: status.chooseAndSetBackupDrive()
             case .none: break
             }
@@ -191,6 +195,7 @@ struct HomePage: View {
         case .card: return "sdcard"
         case .mac: return "laptopcomputer"
         case .drive: return "externaldrive"
+        case .update: return "arrow.down.circle"
         }
     }
 
@@ -260,16 +265,24 @@ struct HomePage: View {
         case .checkCard:
             busy = status.isRunning(.verify)
             if busy { label = "Checking…" }
-        case .resume, .openReceipt: busy = false
+        case .ejectCard:
+            busy = status.isEjecting
+            label = busy ? "Ejecting…" : "Eject \(status.panel.lastCard?.volumeName ?? "card")"
+        case .resume, .openReceipt, .openLibraryCheck: busy = false
         }
         let colors: (Color, Color)
         switch action {
+        case .ejectCard: colors = (.panelGood, .onGood)
         case .openReceipt where status.panel.lastCard?.safeToFormat == true: colors = (.panelGood, .onGood)
         case .resume, .installCore: colors = (.panelBlue, .onBlue)
         default: colors = (.tintWarn, .onWarn)
         }
         return WideButton(label: label, tint: colors.0, textColor: colors.1) {
-            if action == .openReceipt { openLastReceipt() } else { status.perform(action) }
+            switch action {
+            case .openReceipt: openLastReceipt()
+            case .openLibraryCheck: go(.libraryCheck(back: .home))
+            default: status.perform(action)
+            }
         }
         .disabled(busy)
     }

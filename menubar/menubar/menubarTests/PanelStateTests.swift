@@ -67,6 +67,37 @@ final class PanelStateTests: XCTestCase {
         XCTAssertEqual(hero(s).title, "Backup isn’t finished", "missing photos matter more")
     }
 
+    func testEjectWhileTheCardIsIn() {
+        var s = input()
+        s.lastCard = card()
+        XCTAssertEqual(hero(s).action, .openReceipt, "the card is out already")
+        s.preview = preview(checked: 300)
+        XCTAssertEqual(hero(s).action, .ejectCard)
+        XCTAssertTrue(
+            makeRows(s, hero: hero(s)).contains { $0.target == .lastReceipt }, "the receipt stays one click away")
+        s.lastCard = card(safe: false, problems: ["x"], bad: 1)
+        XCTAssertNotEqual(hero(s).action, .ejectCard)
+    }
+
+    func testDamagedFiles() {
+        var s = input()
+        s.libraryCheck = LibraryCheckInfo(damaged: 1, repairable: 1)
+        XCTAssertEqual(hero(s).title, "1 damaged file found")
+        XCTAssertEqual(hero(s).subtitle, "Your other copy can replace it")
+        XCTAssertEqual(hero(s).action, .openLibraryCheck)
+        s.lastCard = card()
+        XCTAssertEqual(hero(s).kind, .safe, "a card that was just checked comes first")
+    }
+
+    func testUpdateRow() {
+        var s = input()
+        XCTAssertFalse(makeRows(s, hero: hero(s)).contains { $0.target == .update })
+        s.updateVersion = "1.1.0"
+        XCTAssertEqual(makeRows(s, hero: hero(s)).last?.label, "Framelog 1.1.0 is out")
+        s.lastCard = card()
+        XCTAssertFalse(makeRows(s, hero: hero(s)).contains { $0.target == .update }, "not during a verdict")
+    }
+
     // MARK: Core states
 
     func testCoreStates() {

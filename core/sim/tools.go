@@ -12,6 +12,7 @@ import (
 //
 //   diskutil  "info <path>": anything under the sandbox's Volumes/ is a
 //             removable card, with a Volume UUID derived from its name.
+//             "eject <path>": moves the card out of Volumes/.
 //   exiftool  "-json -n <file>": every still was shot on an α7C II
 //             (ILCE-7CM2) on the same afternoon.
 //   rclone    "copy SRC DST [...]": copies files (honouring
@@ -24,6 +25,7 @@ import (
 //   pmset     reports battery power, so nothing is pushed.
 
 const fakeDiskutil = `
+if [ "$1" = eject ]; then exec mv "$2" "$(dirname "$2")/../card-reader-empty/"; fi
 case "$2" in
   */Volumes/*)
     name=$(basename "$2")

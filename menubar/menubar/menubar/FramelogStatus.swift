@@ -270,7 +270,7 @@ enum CoreJob: String {
 @MainActor
 final class FramelogStatus: ObservableObject {
     // Everything the main screen shows (PanelState.swift).
-    @Published private(set) var panel = PanelInput()
+    @Published var panel = PanelInput()
     @Published private(set) var loginItemStatus: SMAppService.Status = .notRegistered
     @Published private(set) var runningJobs: Set<CoreJob> = []
     @Published private(set) var coreInstallState: CoreInstallState = .idle
@@ -300,6 +300,11 @@ final class FramelogStatus: ObservableObject {
     private var library = LibraryCount()
     // Photos are being chosen for or moved to the Trash (Removal.swift).
     @Published var isRemoving = false
+    @Published private(set) var isEjecting = false
+    // The library check's last findings (LibraryCheck.swift).
+    @Published var libraryProblems: [LibraryProblem] = []
+    @Published var isRepairing = false
+    private var lastSeenDamaged: Int?
     private var timer: Timer?
     private var timerInterval: TimeInterval = 0
     // Same rule as LibraryCount: the card report and backup
@@ -314,7 +319,7 @@ final class FramelogStatus: ObservableObject {
     // Version stamped into the app bundle at build time — same source as framelogd's
     // -ldflags Version. Used to detect when an upgrade replaced the bundle but the
     // old daemon is still running.
-    private let bundledVersion: String? =
+    let bundledVersion: String? =
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
     // Guard against re-triggering install in the same app session.
     private var hasAutoInstalled = false
@@ -359,6 +364,18 @@ final class FramelogStatus: ObservableObject {
                 .sink { [weak self] _ in self?.refresh() }
                 .store(in: &volumeChanges)
         }
+        // macOS won't eject a drive with an open file on it, so a library check
+        // reading the drive has to let go first.
+        center.publisher(for: NSWorkspace.willUnmountNotification)
+            .sink { [weak self] note in
+                guard let self, let check = panel.libraryCheck, check.running, check.place == "backup",
+                    let volume = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL,
+                    ((panel.backup?.path ?? "") + "/").hasPrefix(volume.path + "/")
+                else { return }
+                _ = askCore("{\"command\":\"check_library\",\"stop\":true}", timeout: 1)
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            .store(in: &volumeChanges)
     }
 
     deinit { timer?.invalidate() }
@@ -440,6 +457,7 @@ final class FramelogStatus: ObservableObject {
         panel.lastImport = library.lastImport
         panel.crashReason = crashReason(logContent: crashLog)
         refreshLoginItemStatus()
+        checkForUpdate()
 
         // One status round-trip supplies everything else. No answer → keep
         // the previous values, but not a frozen progress ring, and don't
@@ -461,6 +479,14 @@ final class FramelogStatus: ObservableObject {
             backup: BackupInfo(json: status["backup"] as? [String: Any]),
             card: CardInfo(json: status["last_card"] as? [String: Any]),
             preview: PreviewInfo(json: status["card_preview"] as? [String: Any]))
+        let check = LibraryCheckInfo(json: status["library_check"] as? [String: Any])
+        panel.libraryCheck = check
+        if let check {
+            if let seen = lastSeenDamaged, check.damaged > seen {
+                postNotification(title: "\(damagedText(check.damaged)) found", body: damagedSubtitle(check))
+            }
+            lastSeenDamaged = check.damaged
+        }
         warnings =
             [
                 panel.backup.flatMap { backupProblemLine($0, configured: panel.backupConfigured) },
@@ -652,7 +678,24 @@ final class FramelogStatus: ObservableObject {
         case .resume: togglePause()
         case .retryBackup: retryBackup()
         case .checkCard: run(.verify)
-        case .openReceipt: break  // navigation, handled by the panel
+        case .ejectCard: ejectCard()
+        case .openReceipt, .openLibraryCheck: break  // navigation, handled by the panel
+        }
+    }
+
+    func ejectCard() {
+        guard !isEjecting, let volume = panel.lastCard?.volumeName,
+            let data = try? JSONSerialization.data(withJSONObject: ["command": "eject_card", "volume": volume]),
+            let payload = String(data: data, encoding: .utf8)
+        else { return }
+        isEjecting = true
+        Task.detached {
+            let json = askCore(payload, timeout: 60)
+            await MainActor.run {
+                self.isEjecting = false
+                self.say(ejectMessage(json, volume: volume))
+                self.refresh()
+            }
         }
     }
 
