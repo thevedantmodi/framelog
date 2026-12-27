@@ -8,7 +8,7 @@ permissions:
 jobs:
   shots:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - run: bash .github/shots/run.sh

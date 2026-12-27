@@ -4,7 +4,8 @@ sw_vers; swift .github/shots/hidpi.swift 2>&1 | tail -40
 python3 .github/shots/patch.py; git diff --stat
 xcodebuild -project menubar/menubar/menubar.xcodeproj -scheme menubar -configuration Debug PRODUCT_NAME=Framelog \
   CONFIGURATION_BUILD_DIR="$PWD/build/shots" CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > /tmp/b.log 2>&1
-grep -E "error:|BUILD" /tmp/b.log | sort -u; APP=build/shots/Framelog.app/Contents/MacOS/Framelog
+cp /tmp/b.log shots/build.log; grep -E "error:|BUILD" /tmp/b.log | sort -u; APP=build/shots/Framelog.app/Contents/MacOS/Framelog
+( scripts/test-swift.sh CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= > shots/tests.log 2>&1; echo "tests exit $?" | tee -a shots/tests.log )
 [ -x "$APP" ] || { tail -30 /tmp/b.log; exit 1; }
 shot() { # name style state page
   rm -f /tmp/frame.txt
@@ -17,8 +18,9 @@ shot() { # name style state page
   kill $pid; wait $pid 2>/dev/null
 }
 for st in Light Dark; do k=$(echo $st | tr A-Z a-z)
-  for s in found working safe unplugged; do shot "$s-$k" $st $s home; done
+  for s in found working safe unplugged damaged update; do shot "$s-$k" $st $s home; done
   shot "receipt-$k" $st safe receipt
   shot "settings-$k" $st safe settings
+  shot "library-$k" $st damaged library
 done
 ls -l shots

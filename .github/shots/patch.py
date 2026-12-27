@@ -31,6 +31,7 @@ s=s.replace('\n#endif','''
     switch UserDefaults.standard.string(forKey: "FramelogDemoPage") {
     case "receipt": return CardInfo(json: demoHistory()[0]).map { .receipt($0, back: .home) } ?? .home
     case "settings": return .settings
+    case "library": return .libraryCheck(back: .home)
     default: return .home
     }
 }
