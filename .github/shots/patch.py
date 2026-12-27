@@ -5,11 +5,12 @@ p=d+'PanelController.swift'; s=open(p).read()
 s=s.replace('controller = PanelController(status: FramelogStatus())','controller = PanelController(status: FramelogStatus())\n        controller?.demoShow()',1)
 s=s.replace('ContentView().environmentObject(status)','ContentView(page: demoPage()).environmentObject(status)',1)
 s=s.replace('    func hide() {','''    func demoShow() {
-        let screen = NSScreen.main!.frame
+        if UserDefaults.standard.string(forKey: "ShotStyle") == "Dark" { NSApp.appearance = NSAppearance(named: .darkAqua) }
+        let screen = NSScreen.screens[0].frame
         let back = NSWindow(contentRect: screen, styleMask: [.borderless], backing: .buffered, defer: false)
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         back.backgroundColor = dark ? NSColor(srgbRed: 0.11, green: 0.13, blue: 0.17, alpha: 1) : NSColor(srgbRed: 0.87, green: 0.90, blue: 0.94, alpha: 1)
-        back.level = .floating
+        back.level = NSWindow.Level(rawValue: 24)
         back.isReleasedWhenClosed = false
         back.orderFrontRegardless()
         panel.level = .statusBar
@@ -19,7 +20,7 @@ s=s.replace('    func hide() {','''    func demoShow() {
         status.panelOpened(true)
         demoBack = back
         let f = panel.frame
-        try? "\\(Int(f.minX)) \\(Int(screen.height - f.maxY)) \\(Int(f.width)) \\(Int(f.height)) \\(NSScreen.main!.backingScaleFactor)".write(toFile: "/tmp/frame.txt", atomically: true, encoding: .utf8)
+        try? "\\(Int(f.minX)) \\(Int(screen.height - f.maxY)) \\(Int(f.width)) \\(Int(f.height)) \\(NSScreen.screens[0].backingScaleFactor)".write(toFile: "/tmp/frame.txt", atomically: true, encoding: .utf8)
     }
 
     func hide() {''',1)
@@ -37,3 +38,5 @@ s=s.replace('\n#endif','''
 }
 #endif''',1)
 open(p,'w').write(s)
+
+s=open(p).read().replace('/Volumes/Nate','/Volumes/Photo Backup').replace('"9.0.0"','"1.2.0"'); open(p,'w').write(s)
