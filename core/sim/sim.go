@@ -276,7 +276,9 @@ func (s *sim) setup() error {
 		},
 		// Only when a scenario asks: scenarios damage files on purpose.
 		OnACPower: func() bool { return false },
-		Tick:      time.Hour, Wait: 10 * time.Millisecond,
+		// Damaging a file on purpose changes its change time, unlike a disk does.
+		ChangeTime: os.FileInfo.ModTime,
+		Tick:       time.Hour, Wait: 10 * time.Millisecond,
 	}
 	s.server = &ipc.Server{
 		SocketPath: s.socket, Ingest: s.pipeline, Outgest: s.outgest,

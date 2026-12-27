@@ -16,5 +16,5 @@ import (
 // written in that same second (the import or backup just before the check)
 // counts as changed and is re-hashed once by the next check.
 func changedSince(fi os.FileInfo, t time.Time) bool {
-	return !fi.ModTime().Before(t) || !changeTime(fi).Before(t)
+	return !fi.ModTime().Before(t) || !ChangeTime(fi).Before(t)
 }

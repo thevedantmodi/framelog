@@ -45,7 +45,7 @@ func newFixture(t *testing.T) *fixture {
 		imported: time.Now().Add(-90 * 24 * time.Hour).Truncate(time.Second)}
 	f.Checker = &Checker{DB: conn, Logger: logger, OriginalsPath: filepath.Join(dir, "originals"),
 		BackupPath: func() string { return f.drive }, Busy: f.busy.Load, Paused: f.paused.Load,
-		Wait: time.Millisecond}
+		Wait: time.Millisecond, ChangeTime: os.FileInfo.ModTime}
 	return f
 }
 
@@ -232,6 +232,48 @@ func TestGivesWayAndStops(t *testing.T) {
 		}
 		if f.Summary().Running || f.due(db.PlaceLibrary) != 1 {
 			t.Errorf("%s: %+v, and the copy must still be due", name, f.Summary())
+		}
+	}
+}
+
+func TestDamagedOrEdited(t *testing.T) {
+	f := newFixture(t)
+	day := 24 * time.Hour
+	checked := f.imported.Add(60 * day)
+	for name, tc := range map[string]struct {
+		last              string // state at checked, "" = never checked
+		modified, changed time.Time
+		backup            bool
+		want              string
+	}{
+		"untouched, never checked":     {"", f.imported, f.imported, false, db.CopyDamaged},
+		"saved, never checked":         {"", checked, checked, false, db.CopyChanged},
+		"saved, old date kept":         {"", f.imported, checked, false, db.CopyChanged},
+		"moved to a new Mac, then ok":  {db.CopyOK, f.imported, checked.Add(-day), false, db.CopyDamaged},
+		"saved since it was ok":        {db.CopyOK, f.imported, checked.Add(day), false, db.CopyChanged},
+		"still damaged":                {db.CopyDamaged, f.imported, checked.Add(-day), false, db.CopyDamaged},
+		"still changed":                {db.CopyChanged, f.imported, checked.Add(-day), false, db.CopyChanged},
+		"backup copied after a month":  {"", f.imported, f.imported.Add(30 * day), true, db.CopyDamaged},
+		"someone saved to the backup":  {"", checked, checked, true, db.CopyChanged},
+		"was missing, came back wrong": {db.CopyMissing, f.imported, f.imported, false, db.CopyDamaged},
+	} {
+		path := filepath.Join(t.TempDir(), "x")
+		f.write(path, "x", tc.modified)
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.ChangeTime = func(os.FileInfo) time.Time { return tc.changed }
+		j := job{place: db.PlaceLibrary}
+		if tc.backup {
+			j.place = backup.DestDir(f.drive)
+		}
+		j.ImportTimestamp = f.imported.UTC().Format(time.RFC3339)
+		if tc.last != "" {
+			j.LastState, j.LastCheckedAt = tc.last, checked.UTC().Format(time.RFC3339)
+		}
+		if got := f.wrongContents(j, fi); got != tc.want {
+			t.Errorf("%s: got %s, want %s", name, got, tc.want)
 		}
 	}
 }

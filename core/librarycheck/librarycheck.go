@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/thevedantmodi/framelog/core/backup"
+	"github.com/thevedantmodi/framelog/core/cardverify"
 	"github.com/thevedantmodi/framelog/core/db"
 	"github.com/thevedantmodi/framelog/core/logging"
 )
@@ -72,6 +73,8 @@ type Checker struct {
 	// Tick is how often to look for due copies (default 1 minute), Wait how
 	// often to look whether the pipeline is done (default 1 second).
 	Tick, Wait time.Duration
+	// ChangeTime is for tests and the simulator, which can't set a real one.
+	ChangeTime func(os.FileInfo) time.Time
 
 	mu           sync.Mutex
 	sum          Summary
@@ -396,7 +399,7 @@ func (c *Checker) readCopy(j job) (string, error) {
 		_, err := os.ReadDir(root)
 		return err
 	}
-	hash, modified, err := c.hash(j.path)
+	hash, fi, err := c.hash(j.path)
 	switch {
 	case errors.Is(err, errInterrupted):
 		return "", err
@@ -415,39 +418,65 @@ func (c *Checker) readCopy(j job) (string, error) {
 		c.Logger.Log(logging.PrefixCore, fmt.Sprintf("library check: %v", err))
 		return db.CopyDamaged, nil
 	}
-	// Import and backup both leave a modification time no later than the
-	// import. A later one means an app saved to the file; a disk going bad
-	// doesn't touch it. Times are kept to 2 seconds on exFAT.
-	imported, perr := time.Parse(time.RFC3339, j.ImportTimestamp)
-	if perr != nil || modified.After(imported.Add(3*time.Second)) {
-		return db.CopyChanged, nil
+	return c.wrongContents(j, fi), nil
+}
+
+// wrongContents tells a file that went bad from one an app has saved to: a disk
+// going bad changes the contents but no dates. Some apps keep the old
+// modification time, so in the library the change time counts too. On the backup
+// that is only when it was copied there, and apps don't save to it.
+//
+// If nothing touched the file since the last check, it was good then, or its
+// earlier result stands. Without an earlier check, the import takes its place.
+func (c *Checker) wrongContents(j job, fi os.FileInfo) string {
+	since, untouched := j.LastCheckedAt, j.LastState
+	switch j.LastState {
+	case db.CopyOK:
+		untouched = db.CopyDamaged
+	case "", db.CopyMissing:
+		since, untouched = j.ImportTimestamp, db.CopyDamaged
 	}
-	return db.CopyDamaged, nil
+	t, err := time.Parse(time.RFC3339, since)
+	if err != nil {
+		return db.CopyChanged
+	}
+	t = t.Add(3 * time.Second) // recorded in whole seconds; exFAT keeps two
+	if fi.ModTime().After(t) || (j.place == db.PlaceLibrary && c.changeTime(fi).After(t)) {
+		return db.CopyChanged
+	}
+	return untouched
+}
+
+func (c *Checker) changeTime(fi os.FileInfo) time.Time {
+	if c.ChangeTime != nil {
+		return c.ChangeTime(fi)
+	}
+	return cardverify.ChangeTime(fi)
 }
 
 // hash reads a file, giving way to the pipeline between chunks.
-func (c *Checker) hash(path string) (string, time.Time, error) {
+func (c *Checker) hash(path string) (string, os.FileInfo, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", time.Time{}, err
+		return "", nil, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return "", time.Time{}, err
+		return "", nil, err
 	}
 	noCache(f)
 	h := sha256.New()
 	for {
 		if err := c.waitTurn(); err != nil {
-			return "", time.Time{}, err
+			return "", nil, err
 		}
 		_, err := io.CopyN(h, f, 4<<20)
 		if err == io.EOF {
-			return hex.EncodeToString(h.Sum(nil)), fi.ModTime(), nil
+			return hex.EncodeToString(h.Sum(nil)), fi, nil
 		}
 		if err != nil {
-			return "", time.Time{}, err
+			return "", nil, err
 		}
 	}
 }

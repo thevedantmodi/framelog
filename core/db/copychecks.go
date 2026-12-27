@@ -20,6 +20,8 @@ const PlaceLibrary = "library"
 // LibraryCopy is a photo as the library check needs it.
 type LibraryCopy struct {
 	Hash, ImportedPath, ImportTimestamp string
+	// The previous check, "" when there was none.
+	LastState, LastCheckedAt string
 }
 
 // DueCopies lists the photos whose copy at place was never checked, was last
@@ -28,7 +30,7 @@ type LibraryCopy struct {
 // like a bad file.
 func DueCopies(db *sql.DB, place string, now, cutoff time.Time) ([]LibraryCopy, error) {
 	rows, err := db.Query(`
-SELECT p.hash, p.imported_path, COALESCE(p.import_timestamp, '')
+SELECT p.hash, p.imported_path, COALESCE(p.import_timestamp, ''), COALESCE(c.state, ''), COALESCE(c.checked_at, '')
 FROM photos p LEFT JOIN copy_checks c ON c.hash = p.hash AND c.place = ?
 WHERE COALESCE(p.imported_path, '') != '' AND (c.hash IS NULL OR c.due = 1 OR c.checked_at < ?
        OR (c.state IN ('damaged', 'missing') AND c.checked_at < ?))
@@ -41,7 +43,7 @@ ORDER BY COALESCE(c.checked_at, ''), p.imported_path`, place,
 	var out []LibraryCopy
 	for rows.Next() {
 		var c LibraryCopy
-		if err := rows.Scan(&c.Hash, &c.ImportedPath, &c.ImportTimestamp); err != nil {
+		if err := rows.Scan(&c.Hash, &c.ImportedPath, &c.ImportTimestamp, &c.LastState, &c.LastCheckedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

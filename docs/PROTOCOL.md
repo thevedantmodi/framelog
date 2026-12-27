@@ -757,9 +757,11 @@ for 30 minutes: macOS won't eject a drive with an open file on it, and a drive p
 one card is soon ejected. `check_library` skips both conditions. The check gives way to any
 import, backup or card run, even inside a file, and stops while paused.
 
-**States.** `ok`. `damaged`: wrong contents or an unreadable file, with a modification time no
-later than the import, so nothing has saved to it. `changed`: wrong contents, but saved to
-since; an editor did that, and it is not a problem. `missing`: not there. A drive or folder
+**States.** `ok`. `damaged`: an unreadable file, or wrong contents although nothing has saved to
+the file since its last check (since the import, if it was never checked). `changed`: wrong
+contents, but saved to since; an editor did that, and it is not a problem. Saved to means a
+later modification time or, in the library, a later change time (ctime), because some apps
+keep the old modification time. `missing`: not there. A drive or folder
 that can't be read at all gives no results, only `error`.
 
 **`status`** has `library_check`: `running`, `place` (`library` / `backup`, being read now),

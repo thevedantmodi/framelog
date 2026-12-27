@@ -228,8 +228,8 @@ than `t.TempDir()` (which produces long paths under the test cache). See
   catalog row, library file. It judges success by whether the file is gone, not by
   exit codes, and re-checks that the drive is still mounted, because every file on
   an unplugged drive looks gone. See PROTOCOL.md §14.
-- The library check calls a wrong file "damaged" only if its modification time is
-  no later than its import. Apps that rewrite library JPGs are normal, and
+- The library check calls a wrong file "damaged" only if nothing has touched it
+  (mtime, and ctime in the library) since it was last checked or imported. Apps that rewrite library JPGs are normal, and
   repairing those would undo the user's edits. It doesn't read the backup drive
   unasked until it has been connected for 30 minutes, because an open file stops
   macOS from ejecting it. `RepairPhotos` renames the damaged file aside before
