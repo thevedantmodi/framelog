@@ -9,6 +9,11 @@ photos and videos, files them by date, and backs them up to a drive you choose.
 Then it checks them against the card and tells you whether the card is
 **safe to format**.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/panel-dark.png">
+  <img src="assets/panel-light.png" alt="Framelog’s panel three times: 76 new files found on a card, backing them up, and the card is safe to format">
+</picture>
+
 [Install](#install) · [How it works](#how-it-works) ·
 [Is my card safe to format?](#is-my-card-safe-to-format) ·
 [Release notes](https://github.com/thevedantmodi/framelog/releases)
