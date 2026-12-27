@@ -27,7 +27,9 @@ Then it checks them against the card and tells you whether the card is
   ```
 - **Keep a second copy.** Choose an external drive and every import is backed up
   to it. Changing or deleting a photo on your Mac never changes its backup. (Only
-  **Remove photos** can, if you ask it to.)
+  **Remove photos** and **Repair** can, if you ask them to.)
+- **Catch damaged files.** Once a month, Framelog reads your whole library and its
+  backup again. If a file has gone bad, it can replace it with your other copy.
 - **Use the editor you like.** Your photos are just files in ordinary folders,
   ready for Lightroom or any other app. Exports are automatically sorted too!
 
@@ -87,7 +89,8 @@ core**. This starts the background part of Framelog, which also runs at login.
 | Not on the backup drive yet, or this Mac has the only copy | Plug in the drive and click **Retry backup** |
 | A type Framelog doesn't import | Copy those files off the card yourself |
 
-**Open receipt** lists every file and where it went. To check a card again, use
+While the card is in, **Eject** lets you take it out safely. The receipt lists every
+file and where it went: click **This Mac** under the ring to open it. To check a card again, use
 **Settings → Recent cards → Check inserted card**. Always format in the camera,
 not on the Mac.
 
@@ -130,6 +133,17 @@ both are kept: the newer one gets `-2` at the end of its name.
 The catalog is saved to your backup drive too. If you lose it or move to a new
 Mac, see [Restoring the catalog](docs/RESTORE_CATALOG.md).
 
+## Checking your library
+
+Disks sometimes damage files without anyone noticing. About once a month Framelog reads
+every photo in your library and on your backup drive again, while your Mac is plugged in,
+and compares it with what you imported. Cards always come first. Your backup drive is
+checked once it has been connected for half an hour.
+
+To check now, stop a check, or see the results, open **Settings → Library check**. If a file
+is damaged and your other copy is good, click **Repair**. The damaged file goes to the
+Trash. Photos you've changed in another app are listed, but left alone.
+
 ## Removing photos
 
 Click **Settings → Remove photos** and choose photos or whole folders. Framelog
@@ -152,6 +166,12 @@ sidecars instead of the photo's own metadata. To turn it on:
 
 Then click **Settings → Restart core**. To push the history to a git repository
 online, set **Settings → Git remote**.
+
+## Updating
+
+Framelog asks GitHub once a day whether there's a new version, and shows it in the panel.
+Click **Update** to copy the command to run in Terminal. To turn this off, use
+**Settings → Tell me about updates**.
 
 ## Troubleshooting
 

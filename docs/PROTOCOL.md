@@ -77,6 +77,16 @@ CREATE TABLE IF NOT EXISTS backup_runs (
     error         TEXT,     -- human-readable explanation, "" on success
     catalog_error TEXT      -- why the catalog snapshot after it failed (§13); "" = saved, NULL = not tried
 );
+
+-- The last library check of each copy of each photo (§15).
+CREATE TABLE IF NOT EXISTS copy_checks (
+    hash        TEXT,     -- photos.hash
+    place       TEXT,     -- "library", or the backup folder <destination>/originals
+    checked_at  TEXT,     -- ISO 8601, UTC
+    state       TEXT,     -- ok | damaged | changed | missing
+    due         INTEGER DEFAULT 0,  -- 1 = the user asked for it to be checked now
+    PRIMARY KEY (hash, place)
+);
 ```
 
 - Core opens with `PRAGMA journal_mode=WAL;` and `busy_timeout=2000`.
@@ -138,7 +148,20 @@ never leaves the frontend holding a dead connection.
 {"command": "set_import_types", "types": null}
 {"command": "remove_photos", "paths": ["/Users/me/Photos/originals/2026/05/13"], "dry_run": true}
 {"command": "remove_photos", "paths": ["…"], "from_backup": true, "expected": 799}
+{"command": "eject_card", "volume": "Untitled"}
+{"command": "check_library"}
+{"command": "check_library", "stop": true}
+{"command": "library_report"}
+{"command": "repair_photos", "expected": 2}
 ```
+
+`eject_card` ejects the camera card with that volume name (`diskutil eject`), replying
+`{"ok": true}` once it can be pulled out. Errors: `no_card` (no removable camera card of that
+name, so it can't eject the backup drive), `card_busy` (being copied or checked),
+`eject_failed` (macOS refused, usually because another app has a file on it open),
+`verify_unavailable` (SD card watcher disabled). Works while paused.
+
+`check_library`, `library_report` and `repair_photos` belong to the library check; see §15.
 
 `remove_photos` moves library photos to the Trash; see §14.
 
@@ -295,6 +318,7 @@ which is what an older daemon sends):
   recent catalog snapshot (§13) tried on the current `path` failed, `""` if it was saved.
   Attempts that never got to a snapshot, such as `drive_missing`, don't clear it. A warning
   only: it changes neither `last_outcome` nor `pending`. `backup_now` returns it too.
+- `library_check` — the library check's state and counts (§15).
 - `last_card` — the newest `card_reports` row. Absent until the first card has been
   verified. `problems` is always an array. `files_reused` (absent from older daemons = 0)
   is how many verified files were confirmed by size and fingerprint instead of re-read;
@@ -687,7 +711,8 @@ snapshot, not the one saved by that import.
 
 `remove_photos` takes photos out of the library: their files and sidecars go to the Trash
 and their `photos` rows are deleted. Nothing is ever deleted outright. It is the only
-operation that removes library photos, and the only one that touches the backup's.
+operation that removes library photos. Besides it, only `repair_photos` (§15) touches the
+backup's.
 
 **Request.** `paths` are absolute files or folders inside `originals/`; folders are searched.
 `dry_run: true` only counts. A real run must repeat the dry run's `photos` as `expected`; any
@@ -717,3 +742,47 @@ Errors: `ingest_already_running` (an import, backup, or card copy or check is in
 `backup_not_connected`, `trash_unavailable` (macOS's `trash` command, macOS 15 and later,
 was not found), `internal_error`. Works while paused. Older daemons answer
 `unknown_command`.
+
+## 15. Library check
+
+A file can go bad on a disk without anything noticing. The core re-reads every copy of every
+photo, in `originals/` and on the connected backup drive, and compares it with the SHA-256
+recorded at import. Each result is one `copy_checks` row, so a check interrupted by anything
+carries on with the copies still due.
+
+**When.** A copy is due when it was never checked, was last checked over 30 days ago, was
+`damaged` or `missing` over a day ago, or was asked for with `check_library`. Due copies are
+read in the background, on AC power. The backup drive is only read once it has been connected
+for 30 minutes: macOS won't eject a drive with an open file on it, and a drive plugged in for
+one card is soon ejected. `check_library` skips both conditions. The check gives way to any
+import, backup or card run, even inside a file, and stops while paused.
+
+**States.** `ok`. `damaged`: wrong contents or an unreadable file, with a modification time no
+later than the import, so nothing has saved to it. `changed`: wrong contents, but saved to
+since; an editor did that, and it is not a problem. `missing`: not there. A drive or folder
+that can't be read at all gives no results, only `error`.
+
+**`status`** has `library_check`: `running`, `place` (`library` / `backup`, being read now),
+`done`, `total`, `library_checked_at` / `backup_checked_at` (when the copy checked longest ago
+was checked, `""` until all have been), `damaged`, `repairable`, `changed`, `library_missing`,
+`backup_missing` (not counting photos also gone from the library), and `error` (a plain
+sentence, `""` when fine).
+
+**`check_library`** makes every copy due and replies at once; follow it in `status`. Error:
+`ingest_paused`. With `"stop": true` it ends the running check instead, and none starts
+unasked for 24 hours (in memory only). The frontend also sends that when macOS is about to
+unmount the drive being read.
+
+**`library_report`** lists what didn't match, damaged first, at most 500: `{"ok": true,
+"problems": [{"path": "/Users/me/Photos/originals/…", "place": "backup", "state": "damaged",
+"repairable": true}]}`. `path` is always the library path.
+
+**`repair_photos`** replaces every `repairable` copy with the photo's other copy: a damaged
+copy whose other copy was good, or not checked yet. `expected` must equal `repairable`; any
+other number changes nothing. The good copy is written next to the damaged file, read back and
+compared with the import hash before anything moves. Then the damaged file goes to the Trash as
+`<name> (damaged).<ext>`; if it can't, it is put back. Reply: `{"ok": true, "repaired": 2,
+"failed": 0}`. Errors: `ingest_already_running`, `selection_changed`, `backup_not_connected`,
+`trash_unavailable`, `internal_error`. Works while paused.
+
+Older daemons send no `library_check` and answer `unknown_command`.

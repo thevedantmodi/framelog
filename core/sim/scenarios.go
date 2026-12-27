@@ -787,6 +787,162 @@ var scenarios = []scenario{
 			return nil
 		},
 	},
+	{
+		id:    "eject-card",
+		title: "Ejecting the card from the panel",
+		story: "The ring is green, so you click Eject and pull the card out.",
+		run: func(s *sim, c *check) error {
+			eject := func(volume string) (m map[string]any, err error) {
+				for i := 0; i < 50; i++ { // the last run may still be letting go of the card
+					m, err = s.call(fmt.Sprintf(`{"command":"eject_card","volume":%q}`, volume))
+					if err != nil || m["error"] != "card_busy" {
+						break
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				return m, err
+			}
+			m, err := eject("../BackupDrive")
+			if err != nil {
+				return err
+			}
+			c.expect(m["error"] == "no_card", "only a card may be ejected: %v", m)
+			if m, err = eject(cardName); err != nil {
+				return err
+			}
+			c.expect(m["ok"] == true, "eject: %v", m)
+			_, statErr := os.Stat(s.mountedPath())
+			c.expect(os.IsNotExist(statErr), "the card is still mounted")
+			st, err := s.command("status")
+			if err != nil {
+				return err
+			}
+			c.expect(st["card_preview"] == nil, "status still shows the card")
+			if m, err = eject(cardName); err != nil {
+				return err
+			}
+			c.expect(m["error"] == "no_card", "nothing left to eject: %v", m)
+			c.note("card ejected; status no longer lists it")
+			return nil
+		},
+	},
+	{
+		id:    "library-check",
+		title: "A photo goes bad on each drive",
+		story: "Months later one library file and one backup copy have silently changed. The check finds both and repairs them.",
+		run: func(s *sim, c *check) error {
+			lib, err := s.libraryFile("arw")
+			if err != nil {
+				return err
+			}
+			other, err := s.libraryFile("hif")
+			if err != nil {
+				return err
+			}
+			edited, err := s.libraryFile("mp4")
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(s.originals, other)
+			bak := filepath.Join(backup.DestDir(s.getBackupPath()), rel)
+			want := map[string]string{}
+			for _, p := range []string{lib, bak} {
+				if want[p], err = hasher.HashFile(p); err != nil {
+					return err
+				}
+				if err := rot(p); err != nil {
+					return err
+				}
+			}
+			// An app saving to a file is not damage, whatever the hash says.
+			later := time.Now().Add(time.Hour)
+			if err := rot(edited); err != nil {
+				return err
+			}
+			if err := os.Chtimes(edited, later, later); err != nil {
+				return err
+			}
+
+			lc, err := s.checkLibrary()
+			if err != nil {
+				return err
+			}
+			c.expect(lc["damaged"] == 2.0 && lc["repairable"] == 2.0, "want 2 damaged, both repairable: %v", lc)
+			c.note("found %v damaged, %v changed by another app", lc["damaged"], lc["changed"])
+			m, err := s.call(`{"command":"library_report"}`)
+			if err != nil {
+				return err
+			}
+			first, _ := m["problems"].([]any)
+			c.expect(len(first) >= 3, "library_report: %v", m)
+
+			if m, err = s.call(`{"command":"repair_photos","expected":1}`); err != nil {
+				return err
+			}
+			c.expect(m["error"] == "selection_changed", "a wrong count must change nothing: %v", m)
+			if m, err = s.call(`{"command":"repair_photos","expected":2}`); err != nil {
+				return err
+			}
+			c.expect(m["repaired"] == 2.0 && m["failed"] == 0.0, "repair: %v", m)
+			for p, h := range want {
+				got, err := hasher.HashFile(p)
+				c.expect(err == nil && got == h, "%s was not restored (%v)", p, err)
+			}
+			if lc, err = s.checkLibrary(); err != nil {
+				return err
+			}
+			c.expect(lc["damaged"] == 0.0 && lc["library_checked_at"] != "" && lc["backup_checked_at"] != "",
+				"after the repair: %v", lc)
+			c.note("both repaired from the good copy; the damaged files are in the Trash")
+			return nil
+		},
+	},
+}
+
+// rot changes one byte of a file but not its dates, like a failing disk.
+func rot(path string) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	b[len(b)/2] ^= 1
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		return err
+	}
+	return os.Chtimes(path, fi.ModTime(), fi.ModTime())
+}
+
+// checkLibrary clicks "Check now" and waits for the result.
+func (s *sim) checkLibrary() (map[string]any, error) {
+	if m, err := s.command("check_library"); err != nil || m["ok"] != true {
+		return nil, fmt.Errorf("check_library: %v %v", m, err)
+	}
+	done := func() bool {
+		log, _ := os.ReadFile(filepath.Join(s.photos, "framelog.log"))
+		return strings.Count(string(log), "library check: read ") > s.checks
+	}
+	for i := 0; i < 600 && !done(); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !done() {
+		return nil, fmt.Errorf("the library check did not finish")
+	}
+	s.checks++
+	for i := 0; i < 100; i++ { // the counts follow the log line
+		st, err := s.command("status")
+		if err != nil {
+			return nil, err
+		}
+		if lc, _ := st["library_check"].(map[string]any); lc != nil && lc["running"] == false {
+			return lc, nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil, fmt.Errorf("the library check is still running")
 }
 
 // IDs lists every scenario ID in run order.

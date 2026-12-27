@@ -41,6 +41,7 @@ import (
 	"github.com/thevedantmodi/framelog/core/db"
 	"github.com/thevedantmodi/framelog/core/ingest"
 	"github.com/thevedantmodi/framelog/core/ipc"
+	"github.com/thevedantmodi/framelog/core/librarycheck"
 	"github.com/thevedantmodi/framelog/core/logging"
 	"github.com/thevedantmodi/framelog/core/outgest"
 	"github.com/thevedantmodi/framelog/core/sdcard"
@@ -109,6 +110,7 @@ type sim struct {
 	outgest  *outgest.Pipeline
 	watcher  *sdcard.Watcher
 	server   *ipc.Server
+	checker  *librarycheck.Checker
 	stop     chan struct{}
 	done     chan struct{}
 
@@ -119,6 +121,7 @@ type sim struct {
 	backupPath string
 
 	nextShot, nextClip int
+	checks             int // library checks finished
 	rng                *rand.Rand
 }
 
@@ -265,6 +268,16 @@ func (s *sim) setup() error {
 		OnReport:  func(r db.CardReport) { s.reportCh <- r },
 		OnPreview: func(p *cardverify.Preview) { s.previewCh <- p },
 	}
+	s.checker = &librarycheck.Checker{
+		DB: s.conn, Logger: s.logger, OriginalsPath: s.originals, BackupPath: s.getBackupPath,
+		Paused: s.pipeline.Paused,
+		Busy: func() bool {
+			return s.tracker.Snapshot().Phase != activity.PhaseIdle || s.pipeline.IngestRunning()
+		},
+		// Only when a scenario asks: scenarios damage files on purpose.
+		OnACPower: func() bool { return false },
+		Tick:      time.Hour, Wait: 10 * time.Millisecond,
+	}
 	s.server = &ipc.Server{
 		SocketPath: s.socket, Ingest: s.pipeline, Outgest: s.outgest,
 		Status:  &simStatus{s},
@@ -273,6 +286,9 @@ func (s *sim) setup() error {
 		Card:    s.watcher,
 		Backup:  s.pipeline,
 		Remover: s.pipeline,
+		Ejector: s.watcher,
+		Library: s.checker,
+		Repair:  s.pipeline,
 		Logger:  s.logger, Version: "sim", ReadDeadline: 5 * time.Second,
 		Caps: ipc.Capabilities{SDCardWatch: true, Backup: true, ACPowerGate: true},
 	}
@@ -282,8 +298,14 @@ func (s *sim) setup() error {
 
 	s.stop = make(chan struct{})
 	s.done = make(chan struct{})
+	checked := make(chan struct{})
+	go func() {
+		defer close(checked)
+		s.checker.Run(s.stop)
+	}()
 	go func() {
 		defer close(s.done)
+		defer func() { <-checked }()
 		s.watcher.Run(s.stop) //nolint:errcheck
 	}()
 

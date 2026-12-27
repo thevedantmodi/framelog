@@ -746,6 +746,9 @@ func (p *Pipeline) runBackup(backupPath string, expected int) (run db.BackupRun)
 		return run
 	}
 	run.Outcome = db.BackupOK
+	if err := db.ForgetMissingCopies(p.DB, backup.DestDir(backupPath)); err != nil {
+		p.Logger.Log(logging.PrefixBackup, fmt.Sprintf("WARN library check results: %v", err))
+	}
 	p.Logger.Log(logging.PrefixBackup,
 		fmt.Sprintf("synced %d new files to %s", run.FilesCopied, backupPath))
 	return run

@@ -28,6 +28,9 @@ struct PanelInput {
     var backupMounted = false
     var rcloneMissing = false
 
+    var libraryCheck: LibraryCheckInfo?  // nil with an older core
+    var updateVersion: String?  // a newer Framelog, when there is one
+
     var driveName: String { backupDriveName(path: backup?.path ?? "") }
 
     // The last checked card is still in the reader.
@@ -52,7 +55,7 @@ enum HeroKind: Equatable {
 }
 
 enum HeroAction: Equatable {
-    case installCore, restartCore, resume, openReceipt, retryBackup, checkCard
+    case installCore, restartCore, resume, openReceipt, retryBackup, checkCard, ejectCard, openLibraryCheck
 
     var label: String {
         switch self {
@@ -62,6 +65,8 @@ enum HeroAction: Equatable {
         case .openReceipt: return "Open receipt"
         case .retryBackup: return "Retry backup"
         case .checkCard: return "Check card again"
+        case .ejectCard: return "Eject card"
+        case .openLibraryCheck: return "See details"
         }
     }
 }
@@ -122,6 +127,11 @@ func makeHero(_ s: PanelInput, now: Date = Date()) -> Hero {
             kind: .attention, title: "Catalog isn’t backed up", subtitle: b.catalogError,
             action: .retryBackup)
     }
+    if let c = s.libraryCheck, c.damaged > 0 {
+        return Hero(
+            kind: .attention, title: "\(damagedText(c.damaged)) found", subtitle: damagedSubtitle(c),
+            action: .openLibraryCheck)
+    }
     return Hero(kind: .ready, title: "Ready for a card", subtitle: librarySubtitle(s, now: now))
 }
 
@@ -150,7 +160,7 @@ func cardHero(_ c: CardInfo, mounted: Bool, receipt: ReceiptInfo? = nil) -> Hero
         if c.filesIgnored > 0 { sub += ". \(c.filesIgnored.formatted()) skipped by file type" }
         return Hero(
             kind: .safe, title: "\(c.volumeName) is safe to format", subtitle: sub,
-            action: .openReceipt, aboutLastCard: true)
+            action: mounted ? .ejectCard : .openReceipt, aboutLastCard: true)
     }
     let onlyTheDrive = c.backupState == "drive_missing" && c.filesProblem == 0
     let subtitle =
@@ -217,8 +227,8 @@ func librarySubtitle(_ s: PanelInput, now: Date) -> String {
 // MARK: - Rows under the headline
 
 enum RowTone { case normal, muted, good, warning }
-enum RowIcon { case card, mac, drive }
-enum RowTarget: Equatable { case cards, lastReceipt, settings, backupFolder, chooseDrive, none }
+enum RowIcon { case card, mac, drive, update }
+enum RowTarget: Equatable { case cards, lastReceipt, settings, backupFolder, chooseDrive, update, none }
 
 struct PanelRow: Equatable, Identifiable {
     var icon: RowIcon
@@ -230,6 +240,14 @@ struct PanelRow: Equatable, Identifiable {
 }
 
 func makeRows(_ s: PanelInput, hero: Hero) -> [PanelRow] {
+    // Only when nothing else is going on.
+    guard hero.kind == .ready, let version = s.updateVersion else { return stateRows(s, hero: hero) }
+    return stateRows(s, hero: hero) + [
+        PanelRow(icon: .update, label: "Framelog \(version) is out", value: "Update", tone: .normal, target: .update)
+    ]
+}
+
+private func stateRows(_ s: PanelInput, hero: Hero) -> [PanelRow] {
     switch hero.kind {
     case .connecting, .notInstalled, .working:
         return []
@@ -313,6 +331,19 @@ private func copyRows(_ s: PanelInput, card c: CardInfo) -> [PanelRow] {
         rows.append(drive)
     }
     return rows
+}
+
+// Message for an eject_card response (nil json = core unreachable).
+func ejectMessage(_ json: [String: Any]?, volume: String) -> String {
+    guard let json else { return "Core didn’t respond" }
+    if json["ok"] as? Bool == true { return "You can take \(volume) out now" }
+    switch json["error"] as? String {
+    case "eject_failed": return "\(volume) is in use. Close the apps using it, then try again"
+    case "card_busy": return "Framelog is still using the card. Try again in a moment"
+    case "no_card": return "\(volume) isn’t in the reader any more"
+    case "unknown_command": return "Update the core first: Settings, then Reinstall core"
+    default: return "Couldn’t eject \(volume). See log"
+    }
 }
 
 func countText(_ n: Int, of total: Int) -> String { "\(n.formatted()) of \(total.formatted())" }

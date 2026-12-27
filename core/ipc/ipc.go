@@ -25,6 +25,7 @@ import (
 	"github.com/thevedantmodi/framelog/core/config"
 	"github.com/thevedantmodi/framelog/core/db"
 	"github.com/thevedantmodi/framelog/core/ingest"
+	"github.com/thevedantmodi/framelog/core/librarycheck"
 	"github.com/thevedantmodi/framelog/core/logging"
 	"github.com/thevedantmodi/framelog/core/outgest"
 )
@@ -133,6 +134,26 @@ type BackupRunner interface {
 // PhotoRemover moves library photos to the Trash (ingest.Pipeline).
 type PhotoRemover interface {
 	RemovePhotos(ingest.Removal) (ingest.RemovalResult, error)
+}
+
+// CardEjector ejects the camera card (sdcard.Watcher).
+type CardEjector interface {
+	Eject(volume string) error
+}
+
+// LibraryChecker re-reads the library and its backup in the background
+// (librarycheck.Checker). Summary must be as fast as a ReportProvider method.
+type LibraryChecker interface {
+	Summary() librarycheck.Summary
+	Request() error
+	Stop()
+	Problems(limit int) ([]db.CopyProblem, error)
+	Refresh()
+}
+
+// PhotoRepairer replaces damaged copies (ingest.Pipeline).
+type PhotoRepairer interface {
+	RepairPhotos(expected int) (ingest.RepairResult, error)
 }
 
 // BackupSummary is the "backup" object in the status response.
@@ -255,6 +276,9 @@ type Server struct {
 	Card    CardVerifier
 	Backup  BackupRunner
 	Remover PhotoRemover
+	Ejector CardEjector
+	Library LibraryChecker
+	Repair  PhotoRepairer
 	Logger  *logging.Logger
 	// Version is stamped by the build system and reported in status responses so
 	// the Swift app can detect when the bundled binary is newer than the running
@@ -336,7 +360,11 @@ type request struct {
 	Paths      []string `json:"paths,omitempty"`
 	FromBackup bool     `json:"from_backup,omitempty"`
 	DryRun     bool     `json:"dry_run,omitempty"`
-	Expected   int      `json:"expected,omitempty"`
+	Expected   int      `json:"expected,omitempty"` // also for repair_photos
+	// Volume is the card for eject_card.
+	Volume string `json:"volume,omitempty"`
+	// Stop makes check_library end the running check instead.
+	Stop bool `json:"stop,omitempty"`
 }
 
 // Per-command response structs — separate types so each command gets exactly
@@ -366,7 +394,8 @@ type outgestOKResp struct {
 	Failed      int `json:"failed"`
 }
 
-type setBackupPathOKResp struct {
+// okResp answers commands with nothing else to say.
+type okResp struct {
 	ProtocolVersion int  `json:"protocol_version"`
 	OK              bool `json:"ok"`
 }
@@ -399,6 +428,32 @@ type statusResp struct {
 	LastCard *CardSummary       `json:"last_card,omitempty"`
 	// CardPreview is present while a scanned card is mounted.
 	CardPreview *CardPreviewSummary `json:"card_preview,omitempty"`
+	// LibraryCheck is present when the server has a LibraryChecker.
+	LibraryCheck *librarycheck.Summary `json:"library_check,omitempty"`
+}
+
+// libraryReportLimit caps library_report; the counts in status are complete.
+const libraryReportLimit = 500
+
+type libraryReportResp struct {
+	ProtocolVersion int              `json:"protocol_version"`
+	OK              bool             `json:"ok"`
+	Problems        []LibraryProblem `json:"problems"`
+}
+
+// LibraryProblem is one copy that did not match, in library_report.
+type LibraryProblem struct {
+	Path       string `json:"path"`  // the photo's library path, also for its backup copy
+	Place      string `json:"place"` // library | backup
+	State      string `json:"state"` // damaged | missing | changed
+	Repairable bool   `json:"repairable"`
+}
+
+type repairPhotosOKResp struct {
+	ProtocolVersion int  `json:"protocol_version"`
+	OK              bool `json:"ok"`
+	Repaired        int  `json:"repaired"`
+	Failed          int  `json:"failed"`
 }
 
 type importTypesOKResp struct {
@@ -584,7 +639,88 @@ func (s *Server) handleConn(conn net.Conn) {
 				resp.CardPreview = &ps
 			}
 		}
+		if s.Library != nil {
+			lc := s.Library.Summary()
+			resp.LibraryCheck = &lc
+		}
 		s.writeResp(conn, resp)
+
+	case "eject_card":
+		code := "verify_unavailable"
+		if s.Ejector != nil {
+			err := s.Ejector.Eject(req.Volume)
+			if err == nil {
+				s.writeResp(conn, okResp{ProtocolVersion: 1, OK: true})
+				return
+			}
+			code = err.Error()
+		}
+		s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: code})
+
+	case "check_library":
+		if s.Library == nil {
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "internal_error"})
+			return
+		}
+		if req.Stop {
+			s.Library.Stop()
+		} else if err := s.Library.Request(); err != nil {
+			code := "internal_error"
+			if errors.Is(err, librarycheck.ErrPaused) {
+				code = err.Error()
+			} else {
+				s.Logger.Log(logging.PrefixCore, fmt.Sprintf("ipc check_library error: %v", err))
+			}
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: code})
+			return
+		}
+		s.writeResp(conn, okResp{ProtocolVersion: 1, OK: true})
+
+	case "library_report":
+		var problems []db.CopyProblem
+		err := errors.New("no library checker")
+		if s.Library != nil {
+			problems, err = s.Library.Problems(libraryReportLimit)
+		}
+		if err != nil {
+			s.Logger.Log(logging.PrefixCore, fmt.Sprintf("ipc library_report: %v", err))
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "internal_error"})
+			return
+		}
+		out := make([]LibraryProblem, 0, len(problems)) // [] not null when empty
+		for _, p := range problems {
+			place := "backup"
+			if p.Place == db.PlaceLibrary {
+				place = "library"
+			}
+			out = append(out, LibraryProblem{Path: p.ImportedPath, Place: place, State: p.State, Repairable: p.Repairable})
+		}
+		s.writeResp(conn, libraryReportResp{ProtocolVersion: 1, OK: true, Problems: out})
+
+	case "repair_photos":
+		if s.Repair == nil {
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "internal_error"})
+			return
+		}
+		r, err := s.Repair.RepairPhotos(req.Expected)
+		if s.Library != nil {
+			s.Library.Refresh()
+		}
+		if err != nil {
+			code := "internal_error"
+			for _, known := range []error{ingest.ErrIngestAlreadyRunning, ingest.ErrSelectionChanged,
+				ingest.ErrBackupNotMounted, ingest.ErrTrashUnavailable} {
+				if errors.Is(err, known) {
+					code = known.Error()
+				}
+			}
+			if code == "internal_error" {
+				s.Logger.Log(logging.PrefixCore, fmt.Sprintf("ipc repair_photos error: %v", err))
+			}
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: code})
+			return
+		}
+		s.writeResp(conn, repairPhotosOKResp{ProtocolVersion: 1, OK: true, Repaired: r.Repaired, Failed: r.Failed})
 
 	case "set_import_types":
 		if s.Config == nil {
@@ -737,7 +873,7 @@ func (s *Server) handleConn(conn net.Conn) {
 			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "internal_error"})
 			return
 		}
-		s.writeResp(conn, setBackupPathOKResp{ProtocolVersion: 1, OK: true})
+		s.writeResp(conn, okResp{ProtocolVersion: 1, OK: true})
 
 	default:
 		s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "unknown_command"})
