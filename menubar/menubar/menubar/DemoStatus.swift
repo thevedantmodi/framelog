@@ -61,7 +61,7 @@ private nonisolated func demoHistory() -> [[String: Any]] {
     case "unplugged":
         latest = demoCard(
             id: 9, safe: false, backup: "drive_missing", finished: now - 30,
-            problems: ["Backup drive is not connected — the library is the only copy. Connect it and Verify Card again"])
+            problems: ["Backup drive is not connected, so it couldn’t be checked for these files. Connect it and check the card again"])
     case "problems":
         latest = demoCard(
             id: 9, safe: false, backup: "incomplete", finished: now - 30,

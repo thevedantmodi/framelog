@@ -600,7 +600,7 @@ func (r *Report) finalise(extra []string) {
 	}
 	if r.BackupState == BackupDriveMissing && mediaTotal > 0 {
 		r.Problems = append(r.Problems,
-			"Backup drive is not connected — the library is the only copy. Connect it and check the card again")
+			"Backup drive is not connected, so it couldn’t be checked for these files. Connect it and check the card again")
 	}
 	r.Problems = append(r.Problems, extra...)
 
