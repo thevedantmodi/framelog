@@ -42,6 +42,7 @@ import (
 	"github.com/thevedantmodi/framelog/core/outgest"
 	"github.com/thevedantmodi/framelog/core/outgestwatcher"
 	"github.com/thevedantmodi/framelog/core/sdcard"
+	"github.com/thevedantmodi/framelog/core/upload"
 	"github.com/thevedantmodi/framelog/core/xmp"
 	"github.com/thevedantmodi/framelog/core/xmpwatcher"
 )
@@ -67,6 +68,12 @@ func initWorkspace(inbox, originals, processed, gitPath string, xmpSync bool) er
 	for _, dir := range []string{inbox, originals, processed} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("initWorkspace: mkdir %s: %w", dir, err)
+		}
+	}
+	// Export folders (web/, full/, print/) and edits/, which nothing touches.
+	for _, name := range append([]string{"edits"}, config.ExportDirs...) {
+		if err := os.MkdirAll(filepath.Join(processed, name), 0o755); err != nil {
+			return fmt.Errorf("initWorkspace: mkdir %s: %w", name, err)
 		}
 	}
 	if !xmpSync {
@@ -378,6 +385,52 @@ func (p *pauseController) Resume() {
 	p.outgestPipeline.Resume()
 }
 
+// uploadProvider implements ipc.Uploader: the uploader plus its settings.
+type uploadProvider struct {
+	*upload.Uploader
+	mu  sync.Mutex
+	url string
+	// configured is cached: reading the Keychain runs a subprocess, which the
+	// status command must not wait for.
+	configured bool
+}
+
+func (p *uploadProvider) siteURL() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.url
+}
+
+func (p *uploadProvider) Summary() ipc.UploadSummary {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return ipc.UploadSummary{URL: p.url, Configured: p.configured}
+}
+
+// Configure saves the site address and, when given, a new token.
+func (p *uploadProvider) Configure(rawURL, token string) error {
+	url, err := upload.ValidateURL(rawURL)
+	if err != nil {
+		return err
+	}
+	if token != "" {
+		if p.SecurityPath == "" {
+			return errors.New("the security tool was not found")
+		}
+		if err := upload.SaveToken(p.SecurityPath, token); err != nil {
+			return err
+		}
+	}
+	if err := config.UpdateUserConfig(func(c *config.UserConfig) { c.UploadURL = url }); err != nil {
+		return err
+	}
+	configured := upload.ReadToken(p.SecurityPath) != ""
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.url, p.configured = url, configured
+	return nil
+}
+
 // configSetter implements ipc.ConfigSetter: persists the new path to disk and
 // propagates it to the running ingest pipeline without a daemon restart.
 type configSetter struct {
@@ -548,6 +601,18 @@ func mainRun() error {
 		ExiftoolPath:  exiftoolPath,
 	}
 
+	securityPath, _ := upload.FindSecurity()
+	uploads := &uploadProvider{url: userCfg.UploadURL}
+	uploads.Uploader = &upload.Uploader{
+		DB:            dbConn,
+		Logger:        logger,
+		ProcessedPath: config.Processed,
+		ExiftoolPath:  exiftoolPath,
+		SecurityPath:  securityPath,
+		URL:           uploads.siteURL,
+	}
+	uploads.configured = userCfg.UploadURL != "" && upload.ReadToken(securityPath) != ""
+
 	// --- IPC server ---
 	cs := &configSetter{pipeline: ingestPipeline, path: initialBackupPath}
 	sp := &statusProvider{
@@ -566,6 +631,7 @@ func mainRun() error {
 		Reports:      reports,
 		Backup:       ingestPipeline,
 		Remover:      ingestPipeline,
+		Uploads:      uploads,
 		Pause:        &pauseController{ingestPipeline: ingestPipeline, outgestPipeline: outgestPipeline},
 		Logger:       logger,
 		Version:      Version,

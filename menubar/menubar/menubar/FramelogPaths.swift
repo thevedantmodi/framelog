@@ -7,6 +7,8 @@ nonisolated enum FramelogPaths {
     }
     static var catalogDB: URL    { photosDir.appendingPathComponent("catalog.db") }
     static var originalsDir: URL { photosDir.appendingPathComponent("originals") }
+    // Uploads are taken from here only (config.WebExportDir in the Go core).
+    static var webExportsDir: URL { photosDir.appendingPathComponent("processed/web") }
     static var framelogLog: URL  { photosDir.appendingPathComponent("framelog.log") }
     // Must match config.ReportsDir in the Go core — one receipt per verified card.
     static var reportsDir: URL     { photosDir.appendingPathComponent("reports") }

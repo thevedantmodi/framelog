@@ -301,6 +301,8 @@ final class FramelogStatus: ObservableObject {
     // Photos are being chosen for or moved to the Trash (Removal.swift).
     @Published var isRemoving = false
     @Published private(set) var isEjecting = false
+    // "Upload to Photo Maps" (Upload.swift). Kept here so a run survives leaving its page.
+    let uploads = UploadModel()
     // The library check's last findings (LibraryCheck.swift).
     @Published var libraryProblems: [LibraryProblem] = []
     @Published var isRepairing = false

@@ -40,6 +40,10 @@ core/         Go module (github.com/thevedantmodi/framelog/core)
   cmd/framelog-sim/ CLI for sim (make sim)
   sdcard/           /Volumes watcher; diskutil check; DCIM + XAVC CLIP copy;
                     copy → ingest → verify card run; VerifyMounted
+  upload/           sends processed/web exports to Photo Maps as drafts
+                    (PROTOCOL.md §16). The wire contract belongs to the
+                    photo-maps repo; testdata/contract/ is a copy, refreshed
+                    with scripts/sync-contract.sh
   xmp/              sidecar writer
   xmpwatcher/       fsnotify watcher for originals/; debounce+commit
 menubar/      Xcode project; Swift menu bar app
@@ -242,8 +246,8 @@ than `t.TempDir()` (which produces long paths under the test cache). See
 - `core/ingest/crash_test.go` SIGKILLs a re-executed test binary at each step of
   an import. Children are killed by exact pid only. `copyData`/`removeFile` in
   `ingest.go` are variables solely so those tests can stop inside them.
-- `outgestwatcher` watches only the top-level `processed/` directory, never
-  subdirectories. Deliberate: `YYYY/MM/` folders created by a prior outgest run
+- `outgestwatcher` watches `processed/` and `config.ExportDirs` (`web/`, `full/`,
+  `print/`), never deeper. Deliberate: `YYYY/MM/` folders created by a prior outgest run
   must not trigger a re-scan of already-organised files.
 - File types live in `config/filetypes.go` behind accessors, not a map: the
   import set is user-settable at runtime (`set_import_types`), so read it with

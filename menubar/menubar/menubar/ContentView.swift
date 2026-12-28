@@ -4,7 +4,7 @@ import SwiftUI
 // settings one level in.
 
 enum PanelPage: Equatable {
-    case home, settings, fileTypes
+    case home, settings, fileTypes, upload
     indirect case cards(back: PanelPage)
     indirect case receipt(CardInfo, back: PanelPage)
     indirect case libraryCheck(back: PanelPage)
@@ -14,6 +14,7 @@ enum PanelPage: Equatable {
         switch self {
         case .home: return 0
         case .settings: return 1
+        case .upload: return 2
         case .cards(let back), .receipt(_, let back), .libraryCheck(let back): return back.depth + 1
         case .fileTypes: return 2
         }
@@ -45,6 +46,8 @@ struct ContentView: View {
                 LibraryCheckPage { go(back) }.transition(slide)
             case .fileTypes:
                 FileTypesPage { go(.settings) }.transition(slide)
+            case .upload:
+                UploadPage(model: status.uploads) { go(.settings) }.transition(slide)
             }
         }
         .padding(EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 20))

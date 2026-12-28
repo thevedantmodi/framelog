@@ -23,6 +23,8 @@ struct SettingsPage: View {
                         }
                     }
                     RowBox {
+                        LinkRow(label: "Upload to Photo Maps") { go(.upload) }
+                            .disabled(!status.panel.coreReachable)
                         LinkRow(label: "Recent cards") { go(.cards(back: .settings)) }
                         LinkRow(
                             label: "Backup drive",

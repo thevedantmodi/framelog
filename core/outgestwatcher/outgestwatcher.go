@@ -76,6 +76,14 @@ func (w *Watcher) Run() error {
 		return fmt.Errorf("outgestwatcher: watch %s: %w", w.ProcessedPath, err)
 	}
 
+	// The export folders are watched too, never anything inside them.
+	for _, dir := range config.ExportDirs {
+		path := filepath.Join(w.ProcessedPath, dir)
+		if err := fw.Add(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("outgestwatcher: watch %s: %w", path, err)
+		}
+	}
+
 	for {
 		select {
 		case event, ok := <-fw.Events:
@@ -104,17 +112,47 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 	// A YYYY/MM directory created by outgest or Lightroom fires a Create event
 	// here. Explicitly skip it — do not add it to the watcher, and do not treat
 	// its creation as a signal to run outgest (it doesn't contain new exports).
+	// The exception is an export folder made after startup.
 	fi, err := os.Stat(path)
 	if err == nil && fi.IsDir() {
+		if event.Op&fsnotify.Create != 0 && w.exportDir(path) != "" {
+			w.watchExportDir(path)
+		}
 		return
 	}
 
 	if event.Op&(fsnotify.Create|fsnotify.Write) != 0 {
 		ext := strings.ToLower(filepath.Ext(path))
-		if config.IsOutgestExtension(ext) {
+		if config.IsExportIn(w.exportDir(filepath.Dir(path)), ext) {
 			w.scheduleRun()
 		}
 	}
+}
+
+// exportDir is the name of the export folder at path, or "" if it isn't one.
+func (w *Watcher) exportDir(path string) string {
+	for _, dir := range config.ExportDirs {
+		if path == filepath.Join(w.ProcessedPath, dir) {
+			return dir
+		}
+	}
+	return ""
+}
+
+// watchExportDir adds a new export folder, and runs outgest in case files
+// landed in it before the watch did.
+func (w *Watcher) watchExportDir(path string) {
+	w.mu.Lock()
+	fw := w.fw
+	w.mu.Unlock()
+	if fw == nil {
+		return
+	}
+	if err := fw.Add(path); err != nil {
+		w.Logger.Log(logging.PrefixOutgest, fmt.Sprintf("watch %s: %v", path, err))
+		return
+	}
+	w.scheduleRun()
 }
 
 // scheduleRun restarts the debounce timer. Unlike xmpwatcher there is no need

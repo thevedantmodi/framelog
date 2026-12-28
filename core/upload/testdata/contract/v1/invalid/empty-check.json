@@ -1,0 +1,8 @@
+{
+  "schema": "check-request",
+  "error": "bad_request",
+  "body": {
+    "protocol_version": 1,
+    "files": []
+  }
+}
