@@ -91,7 +91,7 @@ core**. This starts the background part of Framelog, which also runs at login.
 | Reason | What to do |
 |---|---|
 | Files are not in the library yet | Click **Import**, or look in `~/Photos/inbox/failed/` |
-| Not on the backup drive yet, or this Mac has the only copy | Plug in the drive and click **Retry backup** |
+| Not on the backup drive yet, or the drive is not connected so it can't be checked | Plug in the drive and click **Retry backup** |
 | A type Framelog doesn't import | Copy those files off the card yourself |
 
 While the card is in, **Eject** lets you take it out safely. The receipt lists every

@@ -207,7 +207,7 @@ final class PanelStateTests: XCTestCase {
     func testUnsafeActions() {
         var s = input()
         s.lastCard = card(safe: false, backup: "drive_missing")
-        XCTAssertEqual(hero(s).subtitle, "This Mac has the only copy")
+        XCTAssertEqual(hero(s).subtitle, "Backup drive not connected, so it wasn’t checked")
         XCTAssertEqual(hero(s).action, .retryBackup)
 
         s.lastCard = card(safe: false, backup: "incomplete", problems: ["2 files are missing"], bad: 2)

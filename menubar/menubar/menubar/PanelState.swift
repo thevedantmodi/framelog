@@ -165,7 +165,7 @@ func cardHero(_ c: CardInfo, mounted: Bool, receipt: ReceiptInfo? = nil) -> Hero
     let onlyTheDrive = c.backupState == "drive_missing" && c.filesProblem == 0
     let subtitle =
         onlyTheDrive
-        ? "This Mac has the only copy"
+        ? "Backup drive not connected, so it wasn’t checked"
         : c.problems.first
             ?? "\(plural(c.filesProblem, "file needs", "files need")) attention"
     // Another backup only helps when files are missing from the drive; it
