@@ -46,7 +46,7 @@ type Photo struct {
 	Hash             string
 	OriginalFilename string
 	ImportedPath     string
-	CameraModel      *string  // nil → NULL; populated from exif.Metadata.CameraModel
+	CameraModel      *string // nil → NULL; populated from exif.Metadata.CameraModel
 	CaptureDate      string
 	ImportTimestamp  string
 	GPSLat           *float64 // nil → NULL; not 0.0, which is a valid coordinate
@@ -176,6 +176,12 @@ CREATE TABLE IF NOT EXISTS copy_checks (
     state       TEXT,
     due         INTEGER DEFAULT 0,
     PRIMARY KEY (hash, place)
+);
+
+CREATE TABLE IF NOT EXISTS uploads (
+    sha256         TEXT PRIMARY KEY,
+    friendly_name  TEXT,
+    uploaded_at    TEXT
 );`
 	if _, err := db.Exec(schema); err != nil {
 		return err
@@ -361,15 +367,15 @@ type CardReport struct {
 	// FilesReused counts verified files an incremental check confirmed by
 	// size and fingerprint (unchanged since the last check of this card)
 	// instead of re-reading them; 0 for a full check.
-	FilesReused int
-	FileTypes     string // e.g. "ARW 312 · JPG 312 · MP4 4"
-	CameraModels  string // comma-separated, e.g. "ILCE-7CM2"
-	CaptureFirst  string // exiftool layout "2006:01:02 15:04:05", "" if unknown
-	CaptureLast   string
-	BackupState   string
-	SafeToFormat  bool
-	Problems      []string
-	ReportPath    string
+	FilesReused  int
+	FileTypes    string // e.g. "ARW 312 · JPG 312 · MP4 4"
+	CameraModels string // comma-separated, e.g. "ILCE-7CM2"
+	CaptureFirst string // exiftool layout "2006:01:02 15:04:05", "" if unknown
+	CaptureLast  string
+	BackupState  string
+	SafeToFormat bool
+	Problems     []string
+	ReportPath   string
 }
 
 // CardReportFile mirrors one card_report_files row: the verdict for one file
@@ -676,7 +682,6 @@ const (
 	StatusEdited    = "edited"
 	StatusPublished = "published"
 )
-
 
 // UpdateStatusByHashPrefix sets status on the row whose hash starts with
 // hashPrefix (the 8-char prefix embedded in outgest filenames). Returns true

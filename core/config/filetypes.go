@@ -119,6 +119,25 @@ func IsOutgestExtension(ext string) bool {
 	return knownExt[ext] || outgestOnlyExtensions[ext] || IsImportable(ext)
 }
 
+// ExportDirs are the subfolders of processed/ that outgest files alongside
+// processed/ itself: each keeps its own YYYY/MM. Any other folder, such as
+// edits/ for Photoshop files, is left alone.
+var ExportDirs = []string{WebExportDir, "full", "print"}
+
+// WebExportDir is the only folder uploads are taken from.
+const WebExportDir = "web"
+
+// IsExportIn reports whether outgest files an export with this extension found
+// in the named export folder ("" is processed/ itself). print/ also takes TIFF,
+// which elsewhere is as likely to be a working file.
+func IsExportIn(dir, ext string) bool {
+	ext = strings.ToLower(ext)
+	if dir == "print" && (ext == ".tif" || ext == ".tiff") {
+		return true
+	}
+	return IsOutgestExtension(ext)
+}
+
 // ImportExtensions returns the current import set, sorted.
 func ImportExtensions() []string {
 	m := *importExts.Load()

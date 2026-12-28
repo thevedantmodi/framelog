@@ -246,8 +246,9 @@ func (p *Pipeline) fail(path string, err error) (Result, error) {
 	return ResultFailed, err
 }
 
-// RunOutgest reads the top level of ProcessedPath (non-recursive — files
-// already organized into YYYY/MM subdirs must not be re-scanned), filters to
+// RunOutgest reads the top level of ProcessedPath and of each of
+// config.ExportDirs (never deeper — files already organized into YYYY/MM
+// subdirs must not be re-scanned), filters with config.IsExportIn, which is
 // config.IsOutgestExtension (a superset of the import types — see the note
 // there on why the export list is wider than the import list), and calls
 // OrganizeFile on each. Returns ErrOutgestAlreadyRunning immediately if
@@ -261,20 +262,21 @@ func (p *Pipeline) RunOutgest() (Counts, error) {
 	}
 	defer p.Release()
 
-	entries, err := os.ReadDir(p.ProcessedPath)
-	if err != nil {
-		return Counts{}, fmt.Errorf("outgest: readdir %s: %w", p.ProcessedPath, err)
-	}
-
 	// Collect plain files with outgest-eligible extensions, sorted for deterministic
 	// order matching Python's sorted(processed.iterdir()).
 	var files []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue // YYYY/MM subdirs — already organized, skip.
+	for _, dir := range append([]string{""}, config.ExportDirs...) {
+		entries, err := os.ReadDir(filepath.Join(p.ProcessedPath, dir))
+		if dir != "" && errors.Is(err, os.ErrNotExist) {
+			continue
 		}
-		if config.IsOutgestExtension(filepath.Ext(e.Name())) {
-			files = append(files, filepath.Join(p.ProcessedPath, e.Name()))
+		if err != nil {
+			return Counts{}, fmt.Errorf("outgest: readdir %s: %w", filepath.Join(p.ProcessedPath, dir), err)
+		}
+		for _, e := range entries {
+			if !e.IsDir() && config.IsExportIn(dir, filepath.Ext(e.Name())) {
+				files = append(files, filepath.Join(p.ProcessedPath, dir, e.Name()))
+			}
 		}
 	}
 	sort.Strings(files)

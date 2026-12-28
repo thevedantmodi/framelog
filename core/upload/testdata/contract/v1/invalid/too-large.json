@@ -1,0 +1,13 @@
+{
+  "schema": "prepare-request",
+  "error": "too_large",
+  "body": {
+    "protocol_version": 1,
+    "friendly_name": "kyoto-fushimi",
+    "original_name": "20261104_181217_4a66885d.jpg",
+    "content_type": "image/jpeg",
+    "size": 262144001,
+    "if_exists": "fail",
+    "if_same_shot": "fail"
+  }
+}

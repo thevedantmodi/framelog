@@ -1,0 +1,26 @@
+name: Upload contract
+
+# Framelog is a client of Photo Maps' upload protocol and keeps a copy of its
+# fixtures. This fails when the two differ. Its own workflow, not part of CI,
+# so drift on the other repo never blocks a release.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: thevedantmodi/photo-maps
+          path: photo-maps
+      - name: compare fixtures
+        run: |
+          if [[ ! -d photo-maps/contract/upload ]]; then
+            echo "::warning::Photo Maps' main has no upload fixtures yet; nothing to compare."
+            exit 0
+          fi
+          scripts/sync-contract.sh --check "$GITHUB_WORKSPACE/photo-maps"

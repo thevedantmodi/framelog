@@ -33,6 +33,7 @@ const (
 	PrefixBackup  Prefix = "BACKUP"
 	PrefixGit     Prefix = "GIT"
 	PrefixCore    Prefix = "CORE"
+	PrefixUpload  Prefix = "UPLOAD"
 )
 
 // timestampFormat matches the PROTOCOL.md §5 example exactly.

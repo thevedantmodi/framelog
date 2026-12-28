@@ -28,6 +28,7 @@ import (
 	"github.com/thevedantmodi/framelog/core/librarycheck"
 	"github.com/thevedantmodi/framelog/core/logging"
 	"github.com/thevedantmodi/framelog/core/outgest"
+	"github.com/thevedantmodi/framelog/core/upload"
 )
 
 // ConfigSetter persists a new backup path and propagates it to the running
@@ -261,6 +262,47 @@ func newCardReportResp(r db.CardReport, files []db.CardReportFile) cardReportRes
 	return resp
 }
 
+// Uploader sends web exports to Photo Maps (PROTOCOL.md §16). Summary must be
+// as fast as a ReportProvider method.
+type Uploader interface {
+	Summary() UploadSummary
+	Configure(url, token string) error
+	Plan(paths []string) ([]upload.PlanFile, error)
+	Upload(files []upload.Choice) ([]upload.FileResult, error)
+}
+
+// UploadSummary is the "upload" object in the status response. The token is
+// never sent back.
+type UploadSummary struct {
+	URL        string `json:"url"`
+	Configured bool   `json:"configured"`
+}
+
+type uploadPlanResp struct {
+	ProtocolVersion int               `json:"protocol_version"`
+	OK              bool              `json:"ok"`
+	Files           []upload.PlanFile `json:"files"`
+}
+
+type uploadOKResp struct {
+	ProtocolVersion int                 `json:"protocol_version"`
+	OK              bool                `json:"ok"`
+	Results         []upload.FileResult `json:"results"`
+	// Error is why the run stopped early, "" when every file was tried.
+	Error string `json:"error"`
+}
+
+// uploadError maps an upload error to its wire code.
+func uploadError(err error) string {
+	for _, known := range []error{upload.ErrAlreadyRunning, upload.ErrOutsideWeb,
+		upload.ErrNotConfigured, upload.ErrUnauthorized, upload.ErrUnreachable} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	return "internal_error"
+}
+
 // Server accepts connections on a Unix domain socket and dispatches one
 // line-delimited JSON command per connection.
 type Server struct {
@@ -279,6 +321,7 @@ type Server struct {
 	Ejector CardEjector
 	Library LibraryChecker
 	Repair  PhotoRepairer
+	Uploads Uploader
 	Logger  *logging.Logger
 	// Version is stamped by the build system and reported in status responses so
 	// the Swift app can detect when the bundled binary is newer than the running
@@ -365,6 +408,11 @@ type request struct {
 	Volume string `json:"volume,omitempty"`
 	// Stop makes check_library end the running check instead.
 	Stop bool `json:"stop,omitempty"`
+	// URL and Token are for set_upload_config.
+	URL   string `json:"url,omitempty"`
+	Token string `json:"token,omitempty"`
+	// Files are the chosen uploads for upload_photos (Paths with dry_run plans them).
+	Files []upload.Choice `json:"files,omitempty"`
 }
 
 // Per-command response structs — separate types so each command gets exactly
@@ -430,6 +478,8 @@ type statusResp struct {
 	CardPreview *CardPreviewSummary `json:"card_preview,omitempty"`
 	// LibraryCheck is present when the server has a LibraryChecker.
 	LibraryCheck *librarycheck.Summary `json:"library_check,omitempty"`
+	// Upload is present when the server has an Uploader.
+	Upload *UploadSummary `json:"upload,omitempty"`
 }
 
 // libraryReportLimit caps library_report; the counts in status are complete.
@@ -643,6 +693,10 @@ func (s *Server) handleConn(conn net.Conn) {
 			lc := s.Library.Summary()
 			resp.LibraryCheck = &lc
 		}
+		if s.Uploads != nil {
+			sum := s.Uploads.Summary()
+			resp.Upload = &sum
+		}
 		s.writeResp(conn, resp)
 
 	case "eject_card":
@@ -721,6 +775,49 @@ func (s *Server) handleConn(conn net.Conn) {
 			return
 		}
 		s.writeResp(conn, repairPhotosOKResp{ProtocolVersion: 1, OK: true, Repaired: r.Repaired, Failed: r.Failed})
+
+	case "set_upload_config":
+		if s.Uploads == nil {
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "internal_error"})
+			return
+		}
+		if err := s.Uploads.Configure(req.URL, req.Token); err != nil {
+			// The error names the address at most, never the token.
+			s.Logger.Log(logging.PrefixUpload, fmt.Sprintf("set_upload_config: %v", err))
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "invalid_upload_config"})
+			return
+		}
+		s.writeResp(conn, okResp{ProtocolVersion: 1, OK: true})
+
+	case "upload_photos":
+		if s.Uploads == nil {
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: "internal_error"})
+			return
+		}
+		if req.DryRun {
+			files, err := s.Uploads.Plan(req.Paths)
+			if err != nil {
+				s.Logger.Log(logging.PrefixUpload, fmt.Sprintf("upload_photos dry run: %v", err))
+				s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: uploadError(err)})
+				return
+			}
+			s.writeResp(conn, uploadPlanResp{ProtocolVersion: 1, OK: true, Files: files})
+			return
+		}
+		results, err := s.Uploads.Upload(req.Files)
+		// A run that stopped part way still reports what was sent.
+		if err != nil && len(results) == 0 {
+			s.writeResp(conn, errResp{ProtocolVersion: 1, OK: false, Error: uploadError(err)})
+			return
+		}
+		resp := uploadOKResp{ProtocolVersion: 1, OK: true, Results: results}
+		if resp.Results == nil {
+			resp.Results = []upload.FileResult{}
+		}
+		if err != nil {
+			resp.Error = uploadError(err)
+		}
+		s.writeResp(conn, resp)
 
 	case "set_import_types":
 		if s.Config == nil {

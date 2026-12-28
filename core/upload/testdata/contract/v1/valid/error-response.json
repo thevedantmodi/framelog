@@ -1,0 +1,5 @@
+{
+  "ok": false,
+  "error": "same_shot",
+  "message": "This shot is already posted."
+}

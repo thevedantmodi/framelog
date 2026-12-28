@@ -149,6 +149,15 @@ To check now, stop a check, or see the results, open **Settings → Library chec
 is damaged and your other copy is good, click **Repair**. The damaged file goes to the
 Trash. Photos you've changed in another app are listed, but left alone.
 
+## Uploading to Photo Maps
+
+If you run [Photo Maps](https://github.com/thevedantmodi/photo-maps), export web-size copies to
+`~/Photos/processed/web/`, then open **Settings → Upload to Photo Maps**. Set the site address
+and upload token once, choose the exports, and upload. They arrive as drafts to publish on the
+site. Photos already posted ask whether to replace them.
+
+`full/` and `print/` inside `processed/` are sorted by month the same way; `edits/` is yours.
+
 ## Removing photos
 
 Click **Settings → Remove photos** and choose photos or whole folders. Framelog

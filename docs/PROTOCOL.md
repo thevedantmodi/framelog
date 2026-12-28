@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS photos (
 );
 CREATE INDEX IF NOT EXISTS idx_photos_quick_hash ON photos(quick_hash);
 
+-- One row per export uploaded to Photo Maps (see §16), so it isn't sent twice.
+CREATE TABLE IF NOT EXISTS uploads (
+    sha256         TEXT PRIMARY KEY,   -- of the export, as it was on disk
+    friendly_name  TEXT,               -- the photo's link on the site
+    uploaded_at    TEXT                -- ISO 8601, UTC
+);
+
 -- One row per end-to-end SD card verification (see §10).
 CREATE TABLE IF NOT EXISTS card_reports (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -153,6 +160,9 @@ never leaves the frontend holding a dead connection.
 {"command": "check_library", "stop": true}
 {"command": "library_report"}
 {"command": "repair_photos", "expected": 2}
+{"command": "set_upload_config", "url": "https://photos.example.com", "token": "…"}
+{"command": "upload_photos", "dry_run": true, "paths": ["/Users/me/Photos/processed/web/2026/11"]}
+{"command": "upload_photos", "files": [{"path": "…/a.jpg", "action": "new", "friendly_name": "a"}]}
 ```
 
 `eject_card` ejects the camera card with that volume name (`diskutil eject`), replying
@@ -162,6 +172,8 @@ name, so it can't eject the backup drive), `card_busy` (being copied or checked)
 `verify_unavailable` (SD card watcher disabled). Works while paused.
 
 `check_library`, `library_report` and `repair_photos` belong to the library check; see §15.
+
+`set_upload_config` and `upload_photos` send web exports to Photo Maps; see §16.
 
 `remove_photos` moves library photos to the Trash; see §14.
 
@@ -459,7 +471,7 @@ If either binary is absent, that gate is skipped.
 
 Closed set of prefixes — add to this list in the same commit that introduces a new one:
 
-`CORE` · `INGEST` · `OUTGEST` · `XMP` · `GIT` · `BACKUP`
+`CORE` · `INGEST` · `OUTGEST` · `XMP` · `GIT` · `BACKUP` · `UPLOAD`
 
 Card verification logs under `CORE` (the SD card watcher's prefix):
 `card Untitled: SAFE TO FORMAT — 412/412 files verified (23.4 GB), backup verified`,
@@ -487,6 +499,10 @@ Frontend tails this file for the log viewer. No bare `print()` anywhere in the c
 ├── originals/YYYY/MM/DD/     ← imported files (+ .xmp sidecars, git-tracked, with XMP sync on — §6)
 │   └── .git/                 ← XMP sync only: tracks .xmp sidecars (see §6)
 ├── processed/YYYY/MM/        ← Lightroom exports, organised by outgest
+│   ├── web/YYYY/MM/          ← web exports; the only ones uploaded (§16)
+│   ├── full/YYYY/MM/         ← full-size exports
+│   ├── print/YYYY/MM/        ← print exports (TIFF is filed here too)
+│   └── edits/                ← Photoshop files; nothing touches it
 ├── reports/                  ← one plain-text receipt per verified card (§10)
 │   └── YYYYMMDD_HHMMSS_<volume>.txt
 ├── catalog.db                ← SQLite WAL; core writes, frontend reads immutable
@@ -550,8 +566,8 @@ lines found in `crash.log` (written by versions up to 0.22.0) are dropped, since
   byte as far as it goes, is removed and copied again. Any other file of that name is a
   different photo: it is kept and imported, and the card is not safe to format until its
   own file has been imported too.
-- **`outgestwatcher` watches only the top-level `processed/` directory**, never
-  subdirectories. `YYYY/MM/` folders created by a prior outgest run must not trigger a
+- **`outgestwatcher` watches `processed/` and its `web/`, `full/` and `print/`
+  folders**, never anything deeper. `YYYY/MM/` folders created by a prior outgest run must not trigger a
   re-scan of already-organised files.
 - **Outgest filters on `config.IsOutgestExtension`, not `config.IsImportable`.**
   The import list and the export list are deliberately different: ingest decides what
@@ -788,3 +804,45 @@ compared with the import hash before anything moves. Then the damaged file goes 
 `trash_unavailable`, `internal_error`. Works while paused.
 
 Older daemons send no `library_check` and answer `unknown_command`.
+
+## 16. Uploading to Photo Maps
+
+The site owns the wire protocol (`docs/UPLOAD_PROTOCOL.md` in
+[thevedantmodi/photo-maps](https://github.com/thevedantmodi/photo-maps), version 1). The
+core is a client of it. `core/upload/testdata/contract/` is a copy of the site's
+`contract/upload/`; refresh it with `scripts/sync-contract.sh`, and CI fails when it drifts.
+
+**Only on request.** Exporting or filing a photo never uploads it.
+
+**Settings.** `set_upload_config` saves `url` (`https`, or `http` for localhost) as
+`upload_url` in `framelog_config.json`, and `token` in the login Keychain (service and account
+`framelog-upload`, written through `security -i` so it is never an argument). A blank `token`
+keeps the saved one. Error: `invalid_upload_config`. `status` carries
+`"upload": {"url": "…", "configured": true}`; the token is never returned or logged.
+
+**Dry run** (`dry_run: true`, `paths` = files or folders). Every path, links followed, must be
+inside `processed/web/`, else `outside_web_folder`. Only names are sent to the site. Reply:
+
+```json
+{"protocol_version": 1, "ok": true, "files": [
+  {"path": "…/b_0badf00d-2.jpg", "friendly_name": "b-0badf00d-2", "suggested_name": "b-0badf00d-2",
+   "result": "same_shot", "detail": "", "has_location": false, "has_date": true,
+   "matches": [{"friendly_name": "kyoto", "status": "published", "caption": null, "thumb_url": "…"}]}]}
+```
+
+`result` is `new`, `same_shot`, `name_taken`, `already_uploaded` (the site still has it and
+`uploads` has this content) or `unsupported` (`detail` says why: not JPEG/PNG/HEIC, over
+250 MB, unreadable).
+
+**Upload** (`files`, each with `action` `new` | `replace` | `upload_as_new` | `skip`). For
+`replace`, `friendly_name` is the posted photo's. Everything goes up as a draft; a replaced
+photo keeps its status, caption, alt text and location. An export lacking a date or camera
+gets them from the catalog (by `hash8`) on a temporary copy; the export is never modified.
+Reply: `{"ok": true, "results": [{"path", "friendly_name", "outcome": "uploaded" | "skipped"
+| "failed", "status", "detail"}], "error": ""}`. A file the site refuses is `skipped` or
+`failed` and the rest go on; `error` is set when the run stopped early.
+
+Errors: `upload_not_configured`, `upload_unauthorized`, `upload_unreachable`,
+`upload_already_running`, `outside_web_folder`, `internal_error`. Uploads run while paused,
+since they only ever happen on request. A dry run or upload replies when it has finished, as
+`ingest_now` does.

@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "files": [
+    {
+      "friendly_name": "20261104-181300-9bc1f02e-2",
+      "result": "same_shot",
+      "suggested_name": "20261104-181300-9bc1f02e-2",
+      "matches": [
+        {
+          "friendly_name": "kyoto-fushimi",
+          "status": "published",
+          "caption": "Fushimi at dusk",
+          "thumb_url": "https://example.invalid/kyoto-fushimi_thumb.jpg"
+        }
+      ]
+    }
+  ]
+}

@@ -22,6 +22,9 @@ type UserConfig struct {
 	// them over the photo's own metadata. Set with `framelogd xmp-sync`,
 	// read once at daemon startup.
 	XMPSync bool `json:"xmp_sync,omitempty"`
+	// UploadURL is the Photo Maps site uploads go to (set_upload_config). The
+	// token is not stored here: it lives in the macOS Keychain.
+	UploadURL string `json:"upload_url,omitempty"`
 }
 
 // ReadUserConfig loads UserConfig from UserConfigPath. Returns a zero-value

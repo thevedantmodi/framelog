@@ -1,0 +1,20 @@
+{
+  "schema": "process-request",
+  "error": "bad_request",
+  "body": {
+    "protocol_version": 1,
+    "key": "originals/kyoto-fushimi.jpg",
+    "friendly_name": "kyoto-fushimi",
+    "original_name": "20261104_181217_4a66885d.jpg",
+    "caption": "",
+    "alt_text": null,
+    "lat": null,
+    "lon": null,
+    "gps_cleared": false,
+    "date": null,
+    "if_exists": "fail",
+    "if_same_shot": "fail",
+    "publish": false,
+    "status": "published"
+  }
+}
