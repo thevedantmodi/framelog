@@ -3,6 +3,24 @@ import XCTest
 @testable import menubar
 
 final class UploadTests: XCTestCase {
+    func testAlreadyUploadedRowsAreArchived() {
+        let rows = uploadRows([
+            "files": [
+                ["path": "/a.jpg", "result": "new"], ["path": "/b.jpg", "result": "already_uploaded"],
+                ["path": "/c.jpg", "result": "unsupported"],
+            ]
+        ])
+        let split = splitArchived(rows)
+        XCTAssertEqual(split.shown.map(\.path), ["/a.jpg", "/c.jpg"])
+        XCTAssertEqual(split.archived.map(\.path), ["/b.jpg"])
+    }
+
+    func testMainScreenRowValue() {
+        XCTAssertEqual(photoMapsValue(busy: nil, waiting: 0), "Upload…")
+        XCTAssertEqual(photoMapsValue(busy: nil, waiting: 3), "3 to review")
+        XCTAssertEqual(photoMapsValue(busy: "Uploading…", waiting: 3), "Uploading…")
+    }
+
     private let plan: [String: Any] = [
         "ok": true,
         "files": [

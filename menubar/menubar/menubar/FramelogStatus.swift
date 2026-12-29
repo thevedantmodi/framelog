@@ -473,6 +473,7 @@ final class FramelogStatus: ObservableObject {
 
         if let paused = status["paused"] as? Bool, !pauseToggleInFlight { panel.isPaused = paused }
         panel.backupConfigured = status["backup_configured"] as? Bool ?? false
+        panel.uploadConfigured = (status["upload"] as? [String: Any])?["configured"] as? Bool ?? false
         panel.backupMounted = status["backup_drive_mounted"] as? Bool ?? false
         let caps = status["capabilities"] as? [String: Any]
         panel.rcloneMissing = caps?["backup"] as? Bool == false

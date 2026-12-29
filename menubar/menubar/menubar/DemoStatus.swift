@@ -117,6 +117,7 @@ nonisolated func demoStatus(now: Date = Date()) -> [String: Any]? {
         "paused": demoState == "paused", "backup_configured": true,
         "backup_drive_mounted": demoState != "unplugged",
         "capabilities": ["backup": true],
+        "upload": ["url": "https://photos.example.com", "configured": true],
         "backup": ["path": "/Volumes/Nate", "pending": demoState == "unplugged", "last_outcome": "ok",
             "catalog_error": demoState == "catalog" ? "Backup drive is full" : "",
         ],

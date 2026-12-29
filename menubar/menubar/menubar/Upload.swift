@@ -34,6 +34,8 @@ struct UploadRow: Equatable, Identifiable {
 
     var id: String { path }
     var fileName: String { (path as NSString).lastPathComponent }
+    // Nothing left to do with it, so the list keeps it folded away.
+    var isArchived: Bool { result == "already_uploaded" }
     var needsChoice: Bool { result == "same_shot" || result == "name_taken" }
 
     // What the row says under the filename.
@@ -71,6 +73,11 @@ nonisolated func uploadRows(_ json: [String: Any]?) -> [UploadRow] {
             hasDate: f["has_date"] as? Bool ?? false, matches: matches, action: action,
             replacing: matches.first?.name ?? "")
     }
+}
+
+// What still wants looking at, then what is already on the site.
+nonisolated func splitArchived(_ rows: [UploadRow]) -> (shown: [UploadRow], archived: [UploadRow]) {
+    (rows.filter { !$0.isArchived }, rows.filter(\.isArchived))
 }
 
 // Upload is allowed once every row has an answer and something is being sent.
@@ -183,8 +190,10 @@ final class UploadModel: ObservableObject {
         }
     }
 
-    func choose() {
-        guard busy == nil else { return }
+    // True once a check of the chosen files has started.
+    @discardableResult
+    func choose() -> Bool {
+        guard busy == nil else { return false }
         let picker = NSOpenPanel()
         picker.canChooseFiles = true
         picker.canChooseDirectories = true
@@ -197,7 +206,7 @@ final class UploadModel: ObservableObject {
             let payload = corePayload([
                 "command": "upload_photos", "dry_run": true, "paths": picker.urls.map(\.path),
             ])
-        else { return }
+        else { return false }
         busy = "Checking…"
         message = ""
         rows = []
@@ -213,6 +222,7 @@ final class UploadModel: ObservableObject {
                 }
             }
         }
+        return true
     }
 
     func upload() {
@@ -230,11 +240,52 @@ final class UploadModel: ObservableObject {
     }
 }
 
+// MARK: - The main screen's row
+
+nonisolated func photoMapsValue(busy: String?, waiting: Int) -> String {
+    if let busy { return busy }
+    return waiting > 0 ? "\(waiting.formatted()) to review" : "Upload…"
+}
+
+// Shown once a site is set up. Goes straight to the file picker, unless there
+// is already a run or a list to come back to.
+struct PhotoMapsRow: View {
+    @ObservedObject var model: UploadModel
+    var open: () -> Void
+
+    private var waiting: Int { splitArchived(model.rows).shown.count }
+
+    var body: some View {
+        Button {
+            if model.busy != nil || waiting > 0 || model.choose() { open() }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "map")
+                    .font(.system(size: 14))
+                    .frame(width: 20)
+                    .foregroundStyle(Color.panelMuted)
+                    .accessibilityHidden(true)
+                Text("Photo Maps").lineLimit(1)
+                Spacer(minLength: 8)
+                Text(photoMapsValue(busy: model.busy, waiting: waiting))
+                    .foregroundStyle(Color.panelMuted)
+                    .lineLimit(1)
+                Chevron()
+            }
+            .font(.system(size: 14))
+            .frame(minHeight: 42)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // MARK: - The page
 
 struct UploadPage: View {
     @ObservedObject var model: UploadModel
     var back: () -> Void
+    @State private var showArchived = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -249,8 +300,16 @@ struct UploadPage: View {
                 }
             }
             ScrollView {
-                if !model.rows.isEmpty {
-                    RowBox { ForEach($model.rows) { $row in UploadRowView(row: $row) } }
+                let split = splitArchived(model.rows)
+                VStack(spacing: 12) {
+                    if !split.shown.isEmpty {
+                        RowBox {
+                            ForEach($model.rows) { $row in
+                                if !row.isArchived { UploadRowView(row: $row) }
+                            }
+                        }
+                    }
+                    if !split.archived.isEmpty { archive(count: split.archived.count) }
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -273,6 +332,31 @@ struct UploadPage: View {
             }
         }
         .onAppear { model.refresh() }
+    }
+
+    private func archive(count: Int) -> some View {
+        RowBox {
+            Button {
+                showArchived.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Already uploaded")
+                    Spacer(minLength: 8)
+                    Text(count.formatted()).foregroundStyle(Color.panelMuted).monospacedDigit()
+                    Chevron().rotationEffect(.degrees(showArchived ? 90 : 0))
+                }
+                .font(.system(size: 14))
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showArchived ? "expanded" : "collapsed")
+            if showArchived {
+                ForEach($model.rows) { $row in
+                    if row.isArchived { UploadRowView(row: $row) }
+                }
+            }
+        }
     }
 }
 
