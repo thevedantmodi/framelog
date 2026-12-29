@@ -4,7 +4,8 @@ import SwiftUI
 // settings one level in.
 
 enum PanelPage: Equatable {
-    case home, settings, fileTypes, upload
+    case home, settings, fileTypes
+    indirect case upload(back: PanelPage)
     indirect case cards(back: PanelPage)
     indirect case receipt(CardInfo, back: PanelPage)
     indirect case libraryCheck(back: PanelPage)
@@ -14,8 +15,9 @@ enum PanelPage: Equatable {
         switch self {
         case .home: return 0
         case .settings: return 1
-        case .upload: return 2
-        case .cards(let back), .receipt(_, let back), .libraryCheck(let back): return back.depth + 1
+        case .cards(let back), .receipt(_, let back), .libraryCheck(let back),
+            .upload(let back):
+            return back.depth + 1
         case .fileTypes: return 2
         }
     }
@@ -46,8 +48,8 @@ struct ContentView: View {
                 LibraryCheckPage { go(back) }.transition(slide)
             case .fileTypes:
                 FileTypesPage { go(.settings) }.transition(slide)
-            case .upload:
-                UploadPage(model: status.uploads) { go(.settings) }.transition(slide)
+            case .upload(let back):
+                UploadPage(model: status.uploads) { go(back) }.transition(slide)
             }
         }
         .padding(EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 20))
@@ -109,7 +111,14 @@ struct HomePage: View {
                 progressDetails
             } else {
                 let rows = makeRows(status.panel, hero: hero)
-                if !rows.isEmpty { RowBox { ForEach(rows) { row($0) } } }
+                if !rows.isEmpty {
+                    RowBox {
+                        ForEach(rows) { row($0) }
+                        if status.panel.coreReachable && status.panel.uploadConfigured {
+                            PhotoMapsRow(model: status.uploads) { go(.upload(back: .home)) }
+                        }
+                    }
+                }
             }
 
             footer(hero)

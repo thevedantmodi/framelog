@@ -27,6 +27,7 @@ struct PanelInput {
     var backupConfigured = false
     var backupMounted = false
     var rcloneMissing = false
+    var uploadConfigured = false  // a Photo Maps site and token are saved
 
     var libraryCheck: LibraryCheckInfo?  // nil with an older core
     var updateVersion: String?  // a newer Framelog, when there is one

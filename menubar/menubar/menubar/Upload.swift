@@ -183,8 +183,10 @@ final class UploadModel: ObservableObject {
         }
     }
 
-    func choose() {
-        guard busy == nil else { return }
+    // True once a check of the chosen files has started.
+    @discardableResult
+    func choose() -> Bool {
+        guard busy == nil else { return false }
         let picker = NSOpenPanel()
         picker.canChooseFiles = true
         picker.canChooseDirectories = true
@@ -197,7 +199,7 @@ final class UploadModel: ObservableObject {
             let payload = corePayload([
                 "command": "upload_photos", "dry_run": true, "paths": picker.urls.map(\.path),
             ])
-        else { return }
+        else { return false }
         busy = "Checking…"
         message = ""
         rows = []
@@ -213,6 +215,7 @@ final class UploadModel: ObservableObject {
                 }
             }
         }
+        return true
     }
 
     func upload() {
@@ -227,6 +230,44 @@ final class UploadModel: ObservableObject {
                 if json?["ok"] as? Bool == true { self.rows = [] }
             }
         }
+    }
+}
+
+// MARK: - The main screen's row
+
+nonisolated func photoMapsValue(busy: String?, waiting: Int) -> String {
+    if let busy { return busy }
+    return waiting > 0 ? "\(waiting.formatted()) to review" : "Upload…"
+}
+
+// Shown once a site is set up. Goes straight to the file picker, unless there
+// is already a run or a list to come back to.
+struct PhotoMapsRow: View {
+    @ObservedObject var model: UploadModel
+    var open: () -> Void
+
+    var body: some View {
+        Button {
+            if model.busy != nil || !model.rows.isEmpty || model.choose() { open() }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "map")
+                    .font(.system(size: 14))
+                    .frame(width: 20)
+                    .foregroundStyle(Color.panelMuted)
+                    .accessibilityHidden(true)
+                Text("Photo Maps").lineLimit(1)
+                Spacer(minLength: 8)
+                Text(photoMapsValue(busy: model.busy, waiting: model.rows.count))
+                    .foregroundStyle(Color.panelMuted)
+                    .lineLimit(1)
+                Chevron()
+            }
+            .font(.system(size: 14))
+            .frame(minHeight: 42)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

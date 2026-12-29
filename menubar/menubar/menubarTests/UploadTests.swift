@@ -3,6 +3,12 @@ import XCTest
 @testable import menubar
 
 final class UploadTests: XCTestCase {
+    func testMainScreenRowValue() {
+        XCTAssertEqual(photoMapsValue(busy: nil, waiting: 0), "Upload…")
+        XCTAssertEqual(photoMapsValue(busy: nil, waiting: 3), "3 to review")
+        XCTAssertEqual(photoMapsValue(busy: "Uploading…", waiting: 3), "Uploading…")
+    }
+
     private let plan: [String: Any] = [
         "ok": true,
         "files": [

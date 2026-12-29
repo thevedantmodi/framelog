@@ -153,7 +153,8 @@ Trash. Photos you've changed in another app are listed, but left alone.
 
 If you run [Photo Maps](https://github.com/thevedantmodi/photo-maps), export web-size copies to
 `~/Photos/processed/web/`, then open **Settings → Upload to Photo Maps**. Set the site address
-and upload token once, choose the exports, and upload. They arrive as drafts to publish on the
+and upload token once. After that a **Photo Maps** row on the main screen goes straight to
+choosing exports. They arrive as drafts to publish on the
 site. Photos already posted ask whether to replace them.
 
 `full/` and `print/` inside `processed/` are sorted by month the same way; `edits/` is yours.
