@@ -835,7 +835,9 @@ inside `processed/web/`, else `outside_web_folder`. Only names are sent to the s
 250 MB, unreadable).
 
 **Upload** (`files`, each with `action` `new` | `replace` | `upload_as_new` | `skip`). For
-`replace`, `friendly_name` is the posted photo's. Everything goes up as a draft; a replaced
+`replace`, `friendly_name` is the posted photo's. The link name is the export's slugified `XMP-dc:Title`, else its
+filename. Everything is sent with `publish: false`; the site publishes a new photo anyway when
+the file has a title, caption, alt text, location and date, else keeps it a draft. A replaced
 photo keeps its status, caption, alt text and location. An export lacking a date or camera
 gets them from the catalog (by `hash8`) on a temporary copy; the export is never modified.
 Reply: `{"ok": true, "results": [{"path", "friendly_name", "outcome": "uploaded" | "skipped"

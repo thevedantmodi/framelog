@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 const protocolVersion = 1
@@ -115,8 +118,26 @@ var (
 
 // slugify matches slugify in Photo Maps' uploadContract.ts.
 func slugify(name string) string {
-	name = strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))
-	s := strings.Trim(nonSlug.ReplaceAllString(name, "-"), "-")
+	return slugifyText(strings.TrimSuffix(name, filepath.Ext(name)))
+}
+
+// linkName is the slug for an export: from its title, else its filename.
+func linkName(title, path string) string {
+	if s := slugifyText(title); s != "" {
+		return s
+	}
+	return slugify(filepath.Base(path))
+}
+
+// slugifyText matches the site's: accented letters keep their base letter.
+func slugifyText(text string) string {
+	text = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.M, r) {
+			return -1
+		}
+		return r
+	}, norm.NFKD.String(text))
+	s := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(text), "-"), "-")
 	if len(s) > maxSlug {
 		s = strings.TrimRight(s[:maxSlug], "-")
 	}

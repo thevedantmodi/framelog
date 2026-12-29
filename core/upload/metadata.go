@@ -14,6 +14,7 @@ import (
 
 type metadata struct {
 	hasDate, hasCamera, hasLocation bool
+	title                           string
 }
 
 // readMetadata reports what the export itself carries. Unlike exif.ReadExif it
@@ -21,7 +22,7 @@ type metadata struct {
 func (u *Uploader) readMetadata(path string) (metadata, error) {
 	var stderr bytes.Buffer
 	cmd := exec.Command(u.ExiftoolPath, "-json", "-n",
-		"-DateTimeOriginal", "-CreateDate", "-Model", "-GPSLatitude", "-GPSLongitude", path)
+		"-DateTimeOriginal", "-CreateDate", "-Model", "-GPSLatitude", "-GPSLongitude", "-XMP-dc:Title", path)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -33,12 +34,18 @@ func (u *Uploader) readMetadata(path string) (metadata, error) {
 		Model            string
 		GPSLatitude      *float64
 		GPSLongitude     *float64
+		Title            any // exiftool writes a title like "2026" as a number
 	}
 	if err := json.Unmarshal(out, &rows); err != nil || len(rows) == 0 {
 		return metadata{}, fmt.Errorf("exiftool: unreadable output for %s", filepath.Base(path))
 	}
 	r := rows[0]
+	title := ""
+	if r.Title != nil {
+		title = fmt.Sprint(r.Title)
+	}
 	return metadata{
+		title:       title,
 		hasDate:     r.DateTimeOriginal != "" || r.CreateDate != "",
 		hasCamera:   r.Model != "",
 		hasLocation: r.GPSLatitude != nil && r.GPSLongitude != nil,

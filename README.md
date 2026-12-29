@@ -154,8 +154,9 @@ Trash. Photos you've changed in another app are listed, but left alone.
 If you run [Photo Maps](https://github.com/thevedantmodi/photo-maps), export web-size copies to
 `~/Photos/processed/web/`, then open **Settings → Upload to Photo Maps**. Set the site address
 and upload token once. After that a **Photo Maps** row on the main screen goes straight to
-choosing exports. They arrive as drafts to publish on the
-site. Photos already posted ask whether to replace them; ones already uploaded unchanged are
+choosing exports. A photo with a title, caption, alt text,
+location and date is published right away; anything less arrives as a draft to publish on the
+site. The title also becomes its link. Photos already posted ask whether to replace them; ones already uploaded unchanged are
 folded under **Already uploaded**, which you can expand.
 
 `full/` and `print/` inside `processed/` are sorted by month the same way; `edits/` is yours.

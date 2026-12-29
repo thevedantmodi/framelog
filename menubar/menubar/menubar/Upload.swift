@@ -133,7 +133,7 @@ nonisolated func uploadResultMessage(_ json: [String: Any]?) -> String {
     var message = parts.joined(separator: " · ")
     if let error = json["error"] as? String, !error.isEmpty {
         message += ". Stopped early: \(uploadErrorMessage(error))"
-    } else if count("uploaded") > 0 {
+    } else if results.contains(where: { $0["status"] as? String == "draft" }) {
         message += ". Check drafts in the site’s admin"
     }
     return message
@@ -170,7 +170,7 @@ final class UploadModel: ObservableObject {
         token.widthAnchor.constraint(equalToConstant: 280).isActive = true
         let alert = NSAlert()
         alert.messageText = "Photo Maps"
-        alert.informativeText = "The token is kept in your Keychain. It can upload drafts but not publish."
+        alert.informativeText = "The token is kept in your Keychain. Complete photos are published; the rest arrive as drafts."
         alert.accessoryView = stack
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
@@ -290,7 +290,7 @@ struct UploadPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PageHeader(title: "Upload", back: back)
-            Text("Web exports go to Photo Maps as drafts. Publish them in the site’s admin.")
+            Text("Photos with a title, caption, alt text, location and date are published. The rest are drafts.")
                 .font(.system(size: 13))
                 .foregroundStyle(Color.panelMuted)
                 .fixedSize(horizontal: false, vertical: true)
