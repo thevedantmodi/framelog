@@ -36,6 +36,13 @@ bundle: build
 	@test -x $(APP)/Contents/MacOS/Framelog || \
 		{ echo "error: Swift build failed: $(APP)/Contents/MacOS/Framelog is missing"; exit 1; }
 	cp core/framelogd $(APP)/Contents/MacOS/framelogd
+	@# With SIGN_IDENTITY, macOS keeps the app's permissions across updates.
+	@# The core goes first: signing the app seals what is inside it.
+	if [ -n "$(SIGN_IDENTITY)" ]; then \
+		codesign --force --sign "$(SIGN_IDENTITY)" --identifier com.framelog.core $(APP)/Contents/MacOS/framelogd && \
+		codesign --force --sign "$(SIGN_IDENTITY)" $(APP) && \
+		codesign --verify --strict $(APP); \
+	fi
 
 # Wrap the bundled app in a DMG for distribution.
 dmg: bundle
