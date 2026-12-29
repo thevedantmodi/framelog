@@ -53,6 +53,13 @@ never included), and runs the Go **and** Swift tests. Then it creates the GitHub
 Release and updates the Homebrew tap. It needs Xcode and `gh auth login`; it does
 not use `TAP_TOKEN`.
 
+- It signs the app and the core with the keychain's "Apple Development"
+  certificate (free), so macOS keeps their permissions across updates.
+  `SIGN_IDENTITY=- make publish` skips it. This is not notarization, so the
+  `xattr` step is still needed. The certificate's name, including the Apple ID's
+  email, can be read from the published app. The certificate lasts a year; make a
+  new one in Xcode. GitHub builds (`release.yml`) are not signed, so macOS asks
+  again after installing one.
 - It never picks a version. Merge a PR or run `make bump` first. Straight after a
   merge it waits until GitHub has tagged the new version.
 - It can't publish twice. If you also started a build on GitHub and it is still

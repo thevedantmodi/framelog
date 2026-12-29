@@ -5,6 +5,10 @@
 #
 #   DRY_RUN=1 make publish    test and build only; change nothing on GitHub
 #
+# The app is signed with the keychain's "Apple Development" certificate (free),
+# so macOS doesn't ask for permissions again after every update. SIGN_IDENTITY
+# picks another one; SIGN_IDENTITY=- publishes without a certificate.
+#
 # It never picks a version: merging a PR (auto-release.yml) or `make bump` does
 # that and pushes the tag. If GitHub is still doing so, this waits for it. Only the build and publish steps of release.yml run
 # here. Keep the two in step.
@@ -20,13 +24,18 @@ say() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 cd "$(dirname "$0")/.."
-for tool in gh git go xcodebuild hdiutil; do
+for tool in gh git go xcodebuild hdiutil codesign security; do
 	command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 for r in "$REPO" "$TAP"; do
 	[ "$(gh api "repos/$r" --jq .permissions.push)" = true ] ||
 		die "gh can't push to $r (try: gh auth login)"
 done
+
+SIGN_IDENTITY=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning |
+	awk '/"Apple Development: / && !h { h = $2 } END { print h }')}
+[ -n "$SIGN_IDENTITY" ] ||
+	die "no valid Apple Development certificate (make one in Xcode, or use SIGN_IDENTITY=-)"
 
 # Right after a merge GitHub is still testing and tagging the new version.
 # Publishing now would find only the version before it.
@@ -152,7 +161,7 @@ go_tests() { cd "$SRC/core" && go vet ./... && go test ./... -race; }
 swift_tests() { "$SRC/scripts/test-swift.sh" -derivedDataPath "$WORK/dd-test"; }
 build_dmg() {
 	# cd, not make -C: the Makefile uses $(PWD).
-	cd "$SRC" && make dmg XCODE_EXTRA_FLAGS="-derivedDataPath $WORK/dd-build CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO"
+	cd "$SRC" && make dmg SIGN_IDENTITY="$SIGN_IDENTITY" XCODE_EXTRA_FLAGS="-derivedDataPath $WORK/dd-build CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO"
 }
 step go-tests go_tests; p1=$!
 step swift-tests swift_tests; p2=$!
@@ -177,6 +186,11 @@ DMG=$SRC/build/Framelog-$V.dmg
 [ "$("$APP/Contents/MacOS/framelogd" --version)" = "$V" ] || die "the built core is not version $V"
 [ "$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)" = "$V" ] ||
 	die "the built app is not version $V"
+# A tag from before the Makefile could sign would come out unsigned.
+if [ "$SIGN_IDENTITY" != - ]; then
+	codesign --verify --strict -R='anchor apple generic' "$APP" ||
+		die "the built app is not signed (SIGN_IDENTITY=- publishes it anyway)"
+fi
 # macOS can hold a new disk image for a moment ("Resource temporarily
 # unavailable"), so only that error is worth another try.
 for try in $(seq 15); do
