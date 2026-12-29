@@ -40,7 +40,7 @@ core/         Go module (github.com/thevedantmodi/framelog/core)
   cmd/framelog-sim/ CLI for sim (make sim)
   sdcard/           /Volumes watcher; diskutil check; DCIM + XAVC CLIP copy;
                     copy → ingest → verify card run; VerifyMounted
-  upload/           sends processed/web exports to Photo Maps as drafts
+  upload/           sends processed/web exports to Photo Maps
                     (PROTOCOL.md §16). The wire contract belongs to the
                     photo-maps repo; testdata/contract/ is a copy, refreshed
                     with scripts/sync-contract.sh

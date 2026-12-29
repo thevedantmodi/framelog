@@ -269,3 +269,16 @@ func TestOnlyWebFolder(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestLinkName(t *testing.T) {
+	for _, tc := range []struct{ title, want string }{
+		{"San José: St. Helena", "san-jose-st-helena"},
+		{"2026", "2026"},
+		{"", "a-0badf00d"},
+		{" — ", "a-0badf00d"},
+	} {
+		if got := linkName(tc.title, "/x/a_0badf00d.jpg"); got != tc.want {
+			t.Errorf("linkName(%q) = %q, want %q", tc.title, got, tc.want)
+		}
+	}
+}

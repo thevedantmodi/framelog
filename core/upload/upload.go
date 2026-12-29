@@ -193,8 +193,8 @@ func (u *Uploader) Plan(paths []string) ([]PlanFile, error) {
 			if err != nil {
 				f.Detail = err.Error()
 			} else {
-				// x.png and x.jpg would otherwise ask for the same link.
-				base := slugify(filepath.Base(path))
+				// Two files would otherwise ask for the same link.
+				base := linkName(meta.title, path)
 				name := base
 				for i := 2; taken[name]; i++ {
 					suffix := fmt.Sprintf("-%d", i)
@@ -246,7 +246,8 @@ func (u *Uploader) Plan(paths []string) ([]PlanFile, error) {
 	return plan, nil
 }
 
-// Upload sends each chosen file as a draft. A problem with one file is recorded
+// Upload sends each chosen file. The site keeps it as a draft unless the file is
+// complete enough to publish. A problem with one file is recorded
 // and the rest go on; a problem with the site or token ends the run.
 func (u *Uploader) Upload(choices []Choice) ([]FileResult, error) {
 	if !u.mu.TryLock() {
@@ -295,7 +296,11 @@ func (u *Uploader) send(c *client, choice Choice, name *string) (string, error) 
 		return "", errors.New(why)
 	}
 	if *name == "" {
-		*name = slugify(filepath.Base(path))
+		meta, err := u.readMetadata(path)
+		if err != nil {
+			return "", err
+		}
+		*name = linkName(meta.title, path)
 	}
 
 	ifExists, ifSameShot := failIfExists, failIfExists
