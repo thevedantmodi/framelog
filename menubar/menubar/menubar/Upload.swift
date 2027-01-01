@@ -380,7 +380,7 @@ private struct UploadRowView: View {
                 }
                 Picker("What to do", selection: $row.action) {
                     Text("Replace").tag(Optional(UploadAction.replace))
-                    Text("Upload as new").tag(Optional(UploadAction.uploadAsNew))
+                    Text("Add new").tag(Optional(UploadAction.uploadAsNew))
                     Text("Skip").tag(Optional(UploadAction.skip))
                 }
                 .pickerStyle(.segmented)
